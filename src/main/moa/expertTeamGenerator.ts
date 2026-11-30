@@ -1,13 +1,13 @@
 // ─── 专家团生成器（主席团模式：AI 生成专家团）───
 // 按用户任务需求 → LLM 规划专家团队（推荐数量 + 每专家 角色名/systemPrompt）。
 // v11：新增生成档位（细分程度三档）与多轮追问（action=ask 判别 + 追问历史；轮数上限 3 后强制生成）。
-// 复用：streamChat（fetchProxy + 回退链 + 三档超时）、probe 的宽容 JSON 提取。
+// 复用：streamChat（fetchProxy + 回退链 + 三档超时）、llmJson 的宽容 JSON 提取。
 // 生成模型解析：主模型（聚合模型）→ 首个可用子模型 → 首个可用厂商首模型 → 抛错。
 
 import { getAllProviders } from '../providers/providerManager'
 import { getMoaConfig } from './moaConfig'
 import { streamChat } from './streamChat'
-import { extractJsonArray, extractJsonObject, isRetriableLLMError } from '../pricing/probe'
+import { extractJsonArray, extractJsonObject, isRetriableLLMError } from './llmJson'
 import { DEFAULT_SUB_MODEL_TIMEOUT } from '../../shared/defaults'
 import { hasProviderAccess } from '../../shared/providerAccess'
 import type { ClarifyTurn, ExpertGenResult, ExpertScale, GenerateExpertsRequest, GeneratedExpert } from '../../shared/types'

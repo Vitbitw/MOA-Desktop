@@ -1,7 +1,6 @@
 import React from 'react'
 import { useEffect, useState } from 'react'
-import { useSettingsStore } from '../store/settingsStore'
-import { formatCost, formatTokens } from '../lib/usageFormat'
+import { formatTokens } from '../lib/usageFormat'
 import type { UsageRange, UsageGroupBy, UsageSummary } from '../../../shared/types'
 
 const RANGE_TABS: Array<{ value: UsageRange; label: string }> = [
@@ -27,7 +26,6 @@ function StatCard({ label, value }: { label: string; value: string }) {
 }
 
 export default function UsageView() {
-  const currency = useSettingsStore((s) => s.settings.currency)
   const [range, setRange] = useState<UsageRange>('today')
   const [groupBy, setGroupBy] = useState<UsageGroupBy>('model')
   const [summary, setSummary] = useState<UsageSummary | null>(null)
@@ -65,7 +63,6 @@ export default function UsageView() {
   }, [range, groupBy])
 
   const totals = summary?.totals
-  const totalCost = totals?.cost ?? 0
   const successRate = totals && totals.requests > 0
     ? `${((totals.success / totals.requests) * 100).toFixed(1)}%`
     : '—'
@@ -115,12 +112,11 @@ export default function UsageView() {
       )}
 
       {/* 汇总卡片 */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
         <StatCard label="请求数" value={totals ? String(totals.requests) : '—'} />
         <StatCard label="成功率" value={successRate} />
         <StatCard label="↑ 输入 tokens" value={totals ? formatTokens(totals.prompt) : '—'} />
         <StatCard label="↓ 输出 tokens" value={totals ? formatTokens(totals.completion) : '—'} />
-        <StatCard label="总成本" value={totals ? formatCost(totals.cost, currency) : '—'} />
       </div>
 
       {/* 明细表格 */}
@@ -133,14 +129,12 @@ export default function UsageView() {
               <th className="text-right px-4 py-2 font-medium">成功</th>
               <th className="text-right px-4 py-2 font-medium">↑ 输入</th>
               <th className="text-right px-4 py-2 font-medium">↓ 输出</th>
-              <th className="text-right px-4 py-2 font-medium">成本</th>
-              <th className="text-right px-4 py-2 font-medium">占比</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                <td colSpan={5} className="px-4 py-12 text-center text-sm text-muted-foreground">
                   {loading
                     ? '加载中…'
                     : totals && totals.requests > 0
@@ -149,40 +143,15 @@ export default function UsageView() {
                 </td>
               </tr>
             ) : (
-              rows.map((row) => {
-                // 有 token 用量但 cost=0 → 未定价（模型不在价格表）
-                const unpriced = row.cost === 0 && (row.prompt > 0 || row.completion > 0)
-                const share = totalCost > 0 ? `${((row.cost / totalCost) * 100).toFixed(1)}%` : null
-                // Plan 摊销行：按厂商分组时主进程生成的 key 形如「组名·Plan」/「组名·按量」
-                const isPlanRow = row.key.includes('·Plan')
-                return (
-                  <tr key={row.key} className="border-b border-border/50 last:border-b-0 hover:bg-accent/30">
-                    <td className="px-4 py-2 text-foreground">{row.key}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{row.requests}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{row.success}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{formatTokens(row.prompt)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{formatTokens(row.completion)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">
-                      {unpriced ? (
-                        <span className="text-muted-foreground">未定价</span>
-                      ) : (
-                        formatCost(row.cost, currency)
-                      )}
-                      {isPlanRow && (
-                        <span
-                          className="ml-1 text-[10px] text-muted-foreground"
-                          title="期内消费 × token 占比，改订阅费后历史随之重算"
-                        >
-                          Plan 摊销
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">
-                      {unpriced || share === null ? '—' : share}
-                    </td>
-                  </tr>
-                )
-              })
+              rows.map((row) => (
+                <tr key={row.key} className="border-b border-border/50 last:border-b-0 hover:bg-accent/30">
+                  <td className="px-4 py-2 text-foreground">{row.key}</td>
+                  <td className="px-4 py-2 text-right tabular-nums">{row.requests}</td>
+                  <td className="px-4 py-2 text-right tabular-nums">{row.success}</td>
+                  <td className="px-4 py-2 text-right tabular-nums">{formatTokens(row.prompt)}</td>
+                  <td className="px-4 py-2 text-right tabular-nums">{formatTokens(row.completion)}</td>
+                </tr>
+              ))
             )}
           </tbody>
         </table>

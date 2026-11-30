@@ -1,7 +1,6 @@
 import React from 'react'
 import { useEffect, useState } from 'react'
-import { useSettingsStore } from '../store/settingsStore'
-import { formatCost, formatTokens } from '../lib/usageFormat'
+import { formatTokens } from '../lib/usageFormat'
 import type { UsageToday } from '../../../shared/types'
 
 interface Props {
@@ -9,7 +8,6 @@ interface Props {
 }
 
 export default function UsageBar({ onOpenUsage }: Props) {
-  const currency = useSettingsStore((s) => s.settings.currency)
   const [today, setToday] = useState<UsageToday | null>(null)
 
   const refresh = () => {
@@ -29,8 +27,6 @@ export default function UsageBar({ onOpenUsage }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const cost = today ? formatCost(today.cost, currency) : (currency === 'CNY' ? '¥—' : '$—')
-
   return (
     <button
       onClick={onOpenUsage}
@@ -41,7 +37,6 @@ export default function UsageBar({ onOpenUsage }: Props) {
       <span>今日</span>
       <span className="tabular-nums">↑{today ? formatTokens(today.prompt) : '—'}</span>
       <span className="tabular-nums">↓{today ? formatTokens(today.completion) : '—'}</span>
-      <span className="tabular-nums ml-auto">{cost}</span>
     </button>
   )
 }

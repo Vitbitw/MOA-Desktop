@@ -12,11 +12,11 @@ export const IPC = {
   PROVIDERS_UPDATE_KEY: 'providers:updateKey',
   /** 新增厂商账号（同来源可无限添加；新账号不自动成为当前账号） */
   PROVIDERS_ADD_ACCOUNT: 'providers:addAccount',
-  /** 编辑厂商账号（备注名 / 计费通道 / Plan 三件套；仅传入字段更新） */
+  /** 编辑厂商账号（备注名 / 计费通道；仅传入字段更新） */
   PROVIDERS_UPDATE_ACCOUNT: 'providers:updateAccount',
   /** 删除厂商账号（来源至少保留一个账号；删当前账号会自动接任下一个） */
   PROVIDERS_REMOVE_ACCOUNT: 'providers:removeAccount',
-  /** 切换来源的当前账号：此后该来源的调用与成本记账都用它 */
+  /** 切换来源的当前账号：此后该来源的调用都用它 */
   PROVIDERS_SET_ACTIVE_ACCOUNT: 'providers:setActiveAccount',
 
   // Conversations
@@ -57,10 +57,6 @@ export const IPC = {
   MONITOR_COLLECTOR_STATUS: 'monitor:collectorStatus',
   MONITOR_GET_SNAPSHOT: 'monitor:getSnapshot',
 
-  // Pricing Probe
-  PRICING_PROBE_RUN: 'pricing:probeRun',
-  /** 查询当前探查运行状态（渲染进程挂载时同步，覆盖订阅注册前已开始的后台自动刷新） */
-  PRICING_PROBE_STATUS: 'pricing:probeStatus',
 } as const
 
 export const IPC_EVENT = {
@@ -69,13 +65,8 @@ export const IPC_EVENT = {
   MOA_AGGREGATION_CHUNK: 'moa:aggregationChunk',
   MOA_ALL_DONE: 'moa:allDone',
 
-  // 定价探查进度
-  PRICING_PROBE_PROGRESS: 'pricing:probeProgress',
-  // 定价探查运行状态变更（开始/结束；手动与后台自动刷新共用，UI 据此显示「正在刷新」）
-  PRICING_PROBE_STATE: 'pricing:probeState',
-
-  // 厂商模型列表变更（主进程 /models 拉取后广播：定价探查 fetchModelsBeforeProbe 与手动「获取模型列表」共用）
-  // 渲染进程据此重拉 providers，设置页厂商卡片 / 定价源模型列表实时同步
+  // 厂商模型列表变更（主进程 /models 拉取后广播：手动「获取模型列表」共用）
+  // 渲染进程据此重拉 providers，设置页厂商卡片实时同步
   CONFIG_PROVIDERS_CHANGED: 'config:providersChanged',
 
   // Menu events

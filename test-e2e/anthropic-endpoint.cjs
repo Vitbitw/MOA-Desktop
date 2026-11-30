@@ -45,8 +45,6 @@ const gw = {
   providers: [],
   settings: {
     gateway: { enabled: true, host: '127.0.0.1', port: 0, maxConcurrency: 4, authEnabled: false, gatewayKey: '', recording: 'full', transparency: 'default' },
-    pricing: {},
-    probedPricing: [],
     network: { enabled: false, proxyUrl: '' }
   },
   dbLogs: [],

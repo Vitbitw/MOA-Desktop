@@ -4,7 +4,6 @@ import { useConfigStore } from './store/configStore'
 import { useConversationStore, convFromRow } from './store/conversationStore'
 import { initGatewaySubscriptions } from './store/gatewayStore'
 import { useSettingsStore } from './store/settingsStore'
-import { initProbeStateSubscription } from './store/probeStore'
 import Sidebar from './components/Sidebar'
 import ChatArea from './components/ChatArea'
 import InputBox from './components/InputBox'
@@ -105,7 +104,7 @@ function App() {
     return unsub
   }, [])
 
-  // 主进程 → 渲染进程悬浮通知（如定价自动刷新等后台任务）
+  // 主进程 → 渲染进程悬浮通知（后台任务提醒等）
   useEffect(() => {
     const unsub = window.moaAPI.onRendererToast((data) => {
       useNotificationStore.getState().push(data)
@@ -113,14 +112,8 @@ function App() {
     return unsub
   }, [])
 
-  // 定价探查运行状态（含后台自动刷新）：全局订阅，设置页据此显示「正在刷新」并禁用按钮
-  useEffect(() => {
-    return initProbeStateSubscription()
-  }, [])
-
-  // 厂商模型列表变更（主进程 /models 拉取后广播：探查 fetchModelsBeforeProbe 与手动「获取模型列表」共用）
-  // → 重拉 providers，使设置页厂商卡片、定价源模型列表、模型下拉实时同步（原先仅启动时拉一次）
-  // 一次探查可能连续变更多个厂商，500ms 内的多次广播合并为一次重拉
+  // 厂商模型列表变更（主进程 /models 拉取后广播）→ 重拉 providers，
+  // 设置页厂商卡片、模型下拉实时同步；500ms 内的多次广播合并为一次重拉
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
     const reload = () => {

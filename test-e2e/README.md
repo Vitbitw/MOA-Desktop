@@ -24,8 +24,6 @@
 | `npm run test:snapshot-store` | `monitor-snapshot-store.cjs` | 云监控用量快照持久化：save/get 往返、同源覆盖与源间隔离、clear、损坏 JSON 与 DB 抛错降级 |
 | `npm run test:collector` | `collector-dispatch.cjs` | 后台采集调度（stub 定时器 + 假时钟驱动真实 collector）：页面刷新占位只抑制本账号、其余账号照采（核心回归：曾用「任一账号新鲜」做全局预跳过导致整轮被吞）、间隔内不重拉、新账号下一轮可采、关闭不采、OpenCode 账号参与采集（占位抑制 + 过期恢复） |
 | `npm run test:accumulator` | `usage-accumulator.cjs` | 用量本地累计（真实 sql.js + SCHEMA）：CC 逐条 / MiMo 聚合行双口径、ON CONFLICT upsert 语义、requests 列口径、clear 与源隔离 |
-| `npm run test:probe-state` | `pricing-probe-state.cjs` | 定价探查运行状态同步（渲染端 probeStore）：结果文案映射（ok/skipped/失败）、auto 事件 → busy/runningIds 同步、manual 完成仅复位 |
-| `npm run test:probe-cc` | `pricing-probe-cc.cjs` | 定价探查 CC 增强：monthlyCredits 严格解析 / 套餐→探查目标（URL+额度列）/ prompt 指列 / 显示名→/models ID 规范化（防回归：vision-exp、27B）/ Usage limits 请求数与月额度合并 / 边界去重 |
 | `npm run test:vendor-billing` | `vendor-billing.cjs` | providerManager v5「来源 + 账号」：三件套/账号级更新/Key 写入回滚（MF-1）/backfill 一次性标记 |
 | `npm run test:provider-access` | `provider-access.cjs` | 回环免 Key 判定（localhost / 127.0.0.0/8 / ::1）与 hasProviderAccess 组合矩阵 |
 | `npm run test:account-migration` | `provider-account-migration.cjs` | v5「来源 + 账号」真实数据库迁移（真 sql.js 建老库再走 `Database.init()`）：通道/订阅费下沉到默认账号 + 删来源级列、幂等、已有账号不覆盖、active 不变量兜底、迁移后读链回归 |

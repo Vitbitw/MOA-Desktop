@@ -183,30 +183,11 @@ export interface AppSettings {
     usageOverlay: boolean
     usageOverlayPos?: { x: number; y: number }
   }
-  pricing: Record<string, PricingConfig>
   currency: 'USD' | 'CNY'
   /** 云端用量监控（如 Command Code Studio） */
   monitoring: MonitoringSettings
-  /** 官方探查定价层（优先级：手动覆盖 > 官方探查 > 内置默认 > 0） */
-  probedPricing: ProbedPricingEntry[]
-  /** 定价探查配置（源 + 自动刷新 + 探查模型） */
-  pricingProbe: PricingProbeSettings
-  /** 定价探查页面级缓存（页面哈希 + 定价区块锚句；独立持久化，不入 pricingProbe） */
-  pricingProbeCache?: Record<string, PricingPageCache>
   /** 计费通道一次性 backfill 已执行（v4：置位后重启不再补写，避免覆盖用户手动改回的 billing） */
   billingBackfillDone?: boolean
-}
-
-export interface PricingConfig {
-  /** 单价（每 1M tokens）。undefined 表示未探到/未设置；0 表示免费 */
-  input?: number
-  output?: number
-  cacheRead?: number
-  cacheCreation?: number
-  /** 峰谷时段价（多时段窗口），请求时间命中窗口则用窗口价，否则用基础价 */
-  windows?: PricingWindow[]
-  /** 窗口时区（IANA），默认 Asia/Shanghai */
-  timezone?: string
 }
 
 // ─── IPC Streaming Events ───
@@ -290,9 +271,9 @@ export interface AggregationChunk {
 // ─── Usage Monitoring ───
 export type UsageRange = 'today' | 'week' | 'month' | 'all'
 export type UsageGroupBy = 'model' | 'provider' | 'mode'
-export interface UsageRow { key: string; requests: number; success: number; prompt: number; completion: number; cost: number }
-export interface UsageSummary { range: UsageRange; groupBy: UsageGroupBy; totals: { requests: number; success: number; prompt: number; completion: number; cost: number }; rows: UsageRow[] }
-export interface UsageToday { prompt: number; completion: number; cost: number; running: boolean }
+export interface UsageRow { key: string; requests: number; success: number; prompt: number; completion: number }
+export interface UsageSummary { range: UsageRange; groupBy: UsageGroupBy; totals: { requests: number; success: number; prompt: number; completion: number }; rows: UsageRow[] }
+export interface UsageToday { prompt: number; completion: number; running: boolean }
 
 // ─── Cloud Usage Monitoring (Command Code / Xiaomi MiMo / DeepSeek / OpenCode Go) ───
 /** 云端用量监控源类型（当前支持 Command Code / Xiaomi MiMo / DeepSeek / OpenCode Go，后续可扩展） */
@@ -680,152 +661,6 @@ export interface DeepSeekUsage {
   monthCost?: number
   models?: DeepSeekModelUsage[]
   daily?: DeepSeekDailyUsage[]
-}
-
-// ─── 定价探查（LLM 自动更新官方定价）───
-
-/** 峰谷时段价：请求时间落在 [start, end) 内且星期匹配则用窗口价，否则用基础价 */
-export interface PricingWindow {
-  /** 时段开始 'HH:mm'，24h */
-  start: string
-  /** 时段结束 'HH:mm'，24h；start > end 表示跨午夜 */
-  end: string
-  /** USD / 1M tokens */
-  input: number
-  output: number
-  /** 适用的星期：0=周日 .. 6=周六（JS Date.getDay() 语义）。缺省/空 = 每天 */
-  days?: number[]
-}
-
-/** 用量限额（订阅计划页 Usage limits 区块）：官方估算的「请求数/窗口」（按套餐额度与模型单价折算） */
-export interface ProbedUsageLimits {
-  /** 5 小时滚动窗口可发请求数（官方估算） */
-  fiveHour?: number
-  /** 每周滚动窗口可发请求数（官方估算） */
-  weekly?: number
-  /** 每计费月可发请求数（官方估算） */
-  monthly?: number
-}
-
-/** 一条探查到的官方定价（统一存储为 USD / 1M tokens） */
-export interface ProbedPricingEntry {
-  /** 模型 ID 前缀（最长前缀匹配，与 DEFAULT_PRICING 语义一致） */
-  pattern: string
-  input: number
-  output: number
-  cacheRead?: number
-  cacheCreation?: number
-  /** 峰谷时段价（可空 = 无时段价） */
-  windows?: PricingWindow[]
-  /** 模型月度额度（订阅计划页 Monthly credits 列，USD）；仅 Command Code 等有该概念的源有值 */
-  monthlyCredits?: number
-  /** 用量限额（订阅计划页 Usage limits 区块，官方估算的「请求数/窗口」）；仅 Command Code 等有该概念的源有值 */
-  usageLimits?: ProbedUsageLimits
-  /** 窗口时区（IANA），探查时从源写入，默认 Asia/Shanghai */
-  timezone?: string
-  /** 官方页原始币种（存储价格统一折算为 USD） */
-  currency?: 'USD' | 'CNY'
-  /** 官方页计费单位描述（如 "per 1M tokens" / "per 1K tokens" / "per request"）；空则按 1M tokens */
-  unit?: string
-  /** 绑定的厂商记录 ID（探查源绑定 provider 时写入，设计 §5）：命中时仅对该厂商的调用生效；缺省 = 通用条目（旧数据天然兼容），对所有通道命中 */
-  providerId?: string
-  /** 绑定厂商的计费通道（探查写入时快照，用于 UI 通道徽标）：'usage' = 按量 | 'plan' = Plan */
-  billing?: 'usage' | 'plan'
-  /** 来源与时间元数据（UI 展示 + 自动刷新判断） */
-  sourceId: string
-  sourceUrl: string
-  fetchedAt: number
-}
-
-/** 一个定价探查源 */
-export interface PricingProbeSource {
-  id: string
-  name: string
-  /** 绑定的厂商 ID（已配置 API Key 的 provider）；模型关键词自动取该厂商 /models 的模型名 */
-  providerId?: string
-  /** 官方定价页 URL */
-  url: string
-  /** 峰谷时段基准时区（IANA，默认 Asia/Shanghai） */
-  timezone?: string
-  enabled: boolean
-  /** 探查前是否先执行 /models 获取/更新该厂商的模型 ID 作为提取关键词（缺省 = true） */
-  fetchModelsBeforeProbe?: boolean
-  /**
-   * 是否补全「套餐计划页未覆盖的模型」定价（缺省 = true；仅 Command Code 源生效）。
-   * 开启后额外抓全站模型页（commandcode.ai/models），为套餐外模型（如 premium / 未在计划页列出的）
-   * 定向补充定价；关闭则只保留套餐计划页覆盖的模型。
-   */
-  fetchAllModelsPricing?: boolean
-  /**
-   * 仅 Command Code 源：手动指定订阅套餐（CC_PLAN_PAGE 的 key，如 individual-goat）。
-   * 用于定位官方计划页做「Usage limits / Monthly credits」额度抓取；
-   * 缺省（未选）时自动读云监控快照的订阅 planId，两者都拿不到则回退源 URL（不抓额度）。
-   */
-  ccPlanId?: string
-}
-
-/** 单个源的页面级探查缓存（独立于 sources 持久化，UI 编辑源时不会误覆盖） */
-export interface PricingPageCache {
-  /** 上次抓取全文本的哈希（空白归一化后）。相同 → 页面未变更，跳过 LLM 直接沿用旧结果 */
-  hash?: string
-  /** 定价区块起始锚文本（原文连续片段，用于下次定位时 indexOf 切取） */
-  fragmentFrom?: string
-  /** 定价区块结束锚文本 */
-  fragmentTo?: string
-}
-
-/** 定价探查进度事件（main → renderer，探查过程中实时推送） */
-export interface ProbeProgressEvent {
-  /** 当前探查的源 ID（用于 UI 定位到对应源卡片） */
-  sourceId: string
-  /** 当前探查的源名 */
-  sourceName: string
-  /** 当前源序号（从 1 开始） */
-  index: number
-  /** 源总数 */
-  total: number
-  /** 当前阶段：抓取页面 / 大模型解析 */
-  stage: 'fetching' | 'extracting'
-  /** 该源是否已完成（最后一个进度事件，携带结果） */
-  done?: boolean
-  ok?: boolean
-  entryCount?: number
-  error?: string
-  /** 页面未变更、沿用旧结果（未调用 LLM） */
-  skipped?: boolean
-}
-
-export interface PricingProbeSettings {
-  sources: PricingProbeSource[]
-  /** 自动刷新间隔（秒），0 = 关闭（默认 0）。UI 按时/分/秒拆分设置 */
-  autoRefreshSeconds: number
-  /** 探查用模型（'providerId:modelId' 格式）；缺省回退聚合模型 */
-  probeModelId?: string
-}
-
-/** pricing:probeRun 返回的单个源探查结果 */
-export interface PricingProbeResultItem {
-  sourceId: string
-  ok: boolean
-  entryCount?: number
-  error?: string
-  /** 页面未变更、沿用旧结果（未调用 LLM） */
-  skipped?: boolean
-}
-
-/**
- * 定价探查运行状态（main → renderer 推送 + pricing:probeStatus 查询）。
- * 手动与后台自动刷新共用同一状态：UI 据此显示「正在刷新」并禁用探查按钮。
- */
-export interface PricingProbeState {
-  /** 是否有探查在运行（含后台自动刷新） */
-  running: boolean
-  /** 本轮覆盖的源 ID（running=true 时有效；与 UI visibleSources 的 id 对齐） */
-  sourceIds: string[]
-  /** 触发方式：manual = 设置页按钮；auto = 后台自动刷新定时器 */
-  trigger: 'manual' | 'auto'
-  /** 本轮结果（仅 auto 完成时携带；manual 以 probeRun 返回值为准） */
-  results?: PricingProbeResultItem[]
 }
 
 // ─── 悬浮通知（renderer Toast）───

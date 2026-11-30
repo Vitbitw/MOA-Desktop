@@ -5,7 +5,7 @@ import { getDatabase } from './db/database'
 import { readAppSettings, updateRawAppSettings } from './config/appSettings'
 import { handleIpc, handleIpcRaw } from './ipc/handle'
 import { IPC, IPC_EVENT } from '../shared/ipc-channels'
-import type { AppSettings, SubOutputUpdate, AggregationChunk, UsageSummary, UsageRange, UsageGroupBy, UsageToday, UsageRow, PricingProbeSource, PricingProbeState, PricingProbeResultItem, ProbeProgressEvent, ToastData, GenerateExpertsRequest, ProviderUpdatePatch, ProviderAccountPatch, ProviderAccountInput, Provider } from '../shared/types'
+import type { AppSettings, SubOutputUpdate, AggregationChunk, UsageSummary, UsageRange, UsageGroupBy, UsageToday, UsageRow, ToastData, GenerateExpertsRequest, ProviderUpdatePatch, ProviderAccountPatch, ProviderAccountInput, Provider } from '../shared/types'
 import { DEFAULT_HOST, DEFAULT_PORT } from '../shared/defaults'
 import { applyGatewayServer, stopGatewayServer } from './gateway/server'
 import { initUiBridge } from './uiBridge'
@@ -17,7 +17,7 @@ import { generateExpertTeam } from './moa/expertTeamGenerator'
 import { createThrottledEmitter, STREAM_PUSH_INTERVAL_MS } from './moa/streamThrottle'
 import type { ThrottledEmitter } from './moa/streamThrottle'
 import { generateTitle } from './title/titleGenerator'
-import { buildUsageEntries, sumUsage, computeRangePlanCosts } from './moa/usage'
+import { buildUsageEntries, sumUsage } from './moa/usage'
 import { createUsageWindow, destroyUsageWindow, setOpenUsageHandler, syncUsageWindow } from './usage/usageWindow'
 import { invalidateProxyCache } from './local/fetchProxy'
 import { loginToCommandCode, logoutCommandCode, getMonitorStatus, refreshCommandCodeUsage, usageApiKeyKey } from './monitoring/commandCode'
@@ -27,7 +27,6 @@ import { logoutOpenCode, getOpenCodeStatus, refreshOpenCodeUsage } from './monit
 import { getCumulativeUsage, clearCumulativeUsage } from './monitoring/usageAccumulator'
 import { saveUsageSnapshot, getUsageSnapshot, clearUsageSnapshot } from './monitoring/snapshotStore'
 import { startUsageCollector, stopUsageCollector, getCollectorStatus, markUsageCollected } from './monitoring/collector'
-import { resolveProbeModel, probeSources, getPricingProbeConfig, sourceHasConfiguredKey } from './pricing/probe'
 import { saveUsageCredential } from './store/key-store'
 import type { RemoteUsageSource } from '../shared/types'
 
@@ -62,21 +61,6 @@ function safeSendMain(channel: string, ...args: unknown[]): void {
 // ── 用量监控状态 ──
 // MoA 任务是否正在执行（用于今日用量悬浮窗的 running 状态）
 let moaRunning = false
-
-// ── 定价探查状态 ──
-// 手动与后台自动刷新共用：置位/复位时广播给渲染进程（设置页据此显示「正在刷新」并禁用探查按钮）
-let pricingProbeState: PricingProbeState = { running: false, sourceIds: [], trigger: 'auto' }
-
-/** 更新探查运行状态并广播（渲染进程全局订阅，挂载时经 pricing:probeStatus 兜底同步） */
-function setPricingProbeState(next: PricingProbeState): void {
-  pricingProbeState = next
-  safeSendMain(IPC_EVENT.PRICING_PROBE_STATE, next)
-}
-
-/** 向渲染进程推送探查进度（抓取/解析阶段变化） */
-function emitProbeProgress(p: ProbeProgressEvent): void {
-  safeSendMain(IPC_EVENT.PRICING_PROBE_PROGRESS, p)
-}
 
 /** request_logs 表行结构（含 models 列） */
 interface RequestLogRow {
@@ -139,7 +123,7 @@ function recordTitleUsage(modelId: string, providerId: string, tokenUsage?: { pr
         Date.now(),
         tokenUsage.prompt,
         tokenUsage.completion,
-        entries[0].cost,
+        0,
         JSON.stringify(entries)
       ]
     )
@@ -387,11 +371,6 @@ function registerIpcHandlers() {
       invalidateProxyCache()
     }
 
-    // ── 定价探查设置变更 → 重新调度自动探查定时器（间隔/源变化即时生效）──
-    if (key === 'pricingProbe') {
-      reschedulePricingAutoRefresh()
-    }
-
     // ── 桌面用量悬浮窗开关联动 ──
     if (key === 'display') {
       const display = (value as Partial<AppSettings['display']>) ?? {}
@@ -625,12 +604,12 @@ function registerIpcHandlers() {
           completion: moaResult.aggregatorUsage.completion
         })
       }
-      const usageEntries = buildUsageEntries(usageInputs, now)
+      const usageEntries = buildUsageEntries(usageInputs)
       const usageTotals = sumUsage(usageEntries)
       db.exec(
         `INSERT INTO request_logs (request_id, timestamp, client_ip, source, moa_mode, sub_count, prompt_tokens, completion_tokens, cost, duration_ms, success, error_detail, models)
          VALUES (?, ?, '127.0.0.1', 'chat', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [logId, now, msg.mode, moaResult.subOutputs.length, usageTotals.prompt, usageTotals.completion, usageTotals.cost, logDuration, moaResult.success ? 1 : 0, moaResult.success ? null : (moaResult.error || null), JSON.stringify(usageEntries)]
+        [logId, now, msg.mode, moaResult.subOutputs.length, usageTotals.prompt, usageTotals.completion, 0, logDuration, moaResult.success ? 1 : 0, moaResult.success ? null : (moaResult.error || null), JSON.stringify(usageEntries)]
       )
 
       // 用量更新广播（悬浮窗同步由后续任务接入）
@@ -703,7 +682,7 @@ function registerIpcHandlers() {
       : getDatabase().query<RequestLogRow>('SELECT * FROM request_logs WHERE timestamp >= ?', [since])
 
     // 厂商信息（getAllProviders 依赖 DB 已初始化，故在 handler 内调用）：
-    // name/billing = 「来源名[·账号名]·通道」拆行 key（设计 §4，v4 恒带通道后缀）；全量列表供 Plan 摊销重算（设计 §3）
+    // name/billing = 「来源名[·账号名]·通道」拆行 key（设计 §4，v4 恒带通道后缀）
     const allProviders: Provider[] = getAllProviders()
     // 账号级索引：分组按**明细快照的 accountId** 取，切当前账号 / 改通道不会把历史行并进别的账号
     const accountNameMap = new Map(
@@ -738,19 +717,12 @@ function registerIpcHandlers() {
     }
 
     // 总量：行数 / 成功行数 / 各列累加
-    const totals = { requests: 0, success: 0, prompt: 0, completion: 0, cost: 0 }
+    const totals = { requests: 0, success: 0, prompt: 0, completion: 0 }
     // 分组明细：Map<key, UsageRow>
     const rowMap = new Map<string, UsageRow>()
 
     // 解析 models 列（一次）；null/空/损坏 → 无明细，仅计入 totals
     const parsedModels = rows.map((r) => parseRequestLogModels(r.models))
-
-    // T2.1（评审 MF-1）Plan 比值摊销：摊销分母 = **本次查询范围**的行（设计 §3③）——
-    // 先把范围内全部 plan 明细跨行汇聚重算一次，再按行回填；totals 与分组明细同用这一份结果
-    const planCostsByRow = computeRangePlanCosts(
-      rows.map((r, i) => ({ timestamp: r.timestamp, models: parsedModels[i] })),
-      allProviders
-    )
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]
@@ -760,20 +732,16 @@ function registerIpcHandlers() {
       totals.prompt += row.prompt_tokens || 0
       totals.completion += row.completion_tokens || 0
 
-      // T2 Plan 比值摊销（设计 §3）：有 plan 明细的行 → totals 与明细同用重算值；其余行沿用写入值
-      const planCosts = planCostsByRow[i]
-      totals.cost += planCosts ? planCosts.reduce((s, c) => s + c, 0) : row.cost || 0
       if (!models || models.length === 0) {
         // 无明细行（网关 stats 模式写 models='[]'）：按行级字段补一条分组，保证 rows 合计与 totals 可对账
         const noDetailKey = groupBy === 'mode'
           ? (row.source === 'title' ? '标题' : (MODE_LABELS[row.moa_mode] || row.moa_mode || 'direct'))
           : '（仅统计·无明细）'
-        const noDetail = rowMap.get(noDetailKey) || { key: noDetailKey, requests: 0, success: 0, prompt: 0, completion: 0, cost: 0 }
+        const noDetail = rowMap.get(noDetailKey) || { key: noDetailKey, requests: 0, success: 0, prompt: 0, completion: 0 }
         noDetail.requests += 1
         noDetail.success += row.success === 1 ? 1 : 0
         noDetail.prompt += row.prompt_tokens || 0
         noDetail.completion += row.completion_tokens || 0
-        noDetail.cost += row.cost || 0
         rowMap.set(noDetailKey, noDetail)
         continue
       }
@@ -791,13 +759,11 @@ function registerIpcHandlers() {
           // 标题生成日志（source='title'）单独归组，避免污染「直通」模式
           key = row.source === 'title' ? '标题' : (MODE_LABELS[row.moa_mode] || row.moa_mode || 'direct')
         }
-        const agg = rowMap.get(key) || { key, requests: 0, success: 0, prompt: 0, completion: 0, cost: 0 }
+        const agg = rowMap.get(key) || { key, requests: 0, success: 0, prompt: 0, completion: 0 }
         agg.requests += 1
         agg.success += row.success === 1 ? 1 : 0
         agg.prompt += m.prompt || 0
         agg.completion += m.completion || 0
-        // T2：plan 明细行用摊销重算值，其余沿用写入值（与 totals 同源）
-        agg.cost += planCosts ? planCosts[i] : m.cost || 0
         rowMap.set(key, agg)
       }
     }
@@ -814,23 +780,13 @@ function registerIpcHandlers() {
     // today 范围：当天 0 点起
     const since = new Date().setHours(0, 0, 0, 0)
     const rows = getDatabase().query<RequestLogRow>('SELECT * FROM request_logs WHERE timestamp >= ?', [since])
-    const allProviders: Provider[] = getAllProviders()
-    // T2.1（评审 MF-1）：与 USAGE_GET_SUMMARY 同源——当日范围内跨行汇聚重算一次（分母 = 今日范围行），再按行回填累加
-    const planCostsByRow = computeRangePlanCosts(
-      rows.map((r) => ({ timestamp: r.timestamp, models: parseRequestLogModels(r.models) })),
-      allProviders
-    )
     let prompt = 0
     let completion = 0
-    let cost = 0
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i]
+    for (const row of rows) {
       prompt += row.prompt_tokens || 0
       completion += row.completion_tokens || 0
-      const planCosts = planCostsByRow[i]
-      cost += planCosts ? planCosts.reduce((s, c) => s + c, 0) : row.cost || 0
     }
-    return { prompt, completion, cost, running: moaRunning } satisfies UsageToday
+    return { prompt, completion, running: moaRunning } satisfies UsageToday
   })
 
   // ── Cloud Usage Monitoring (Command Code / Xiaomi MiMo / DeepSeek / OpenCode Go) ──
@@ -911,122 +867,6 @@ function registerIpcHandlers() {
     return { success: false, error: result.error, code: result.code }
   })
 
-  // ── 定价探查（LLM 自动更新官方定价）──
-  handleIpcRaw(IPC.PRICING_PROBE_RUN, async (_e, sources?: PricingProbeSource[], force?: boolean) => {
-    if (pricingProbeState.running) return { success: false, error: '探查进行中' }
-    // 直接探查调用方传入的源对象（已配置 key 的厂商可自动派生，无需持久化源）
-    const valid = (Array.isArray(sources) ? sources : []).filter(
-      (s) => s && s.enabled !== false && sourceHasConfiguredKey(s)
-    )
-    if (valid.length === 0) return { success: true, data: { results: [] } }
-    const model = resolveProbeModel()
-    if (!model) {
-      return { success: false, error: '未配置可用的大模型（请先配置可用厂商——云端需 API Key、回环地址免 Key，或在「定价探查」指定探查模型）' }
-    }
-    // 运行状态广播：UI 据此显示「正在刷新」并禁用探查按钮（校验均为同步，无并发窗口）
-    setPricingProbeState({ running: true, sourceIds: valid.map((s) => s.id), trigger: 'manual' })
-    try {
-      const results = await probeSources(valid, model, emitProbeProgress, force === true)
-      return { success: true, data: { results } }
-    } finally {
-      setPricingProbeState({ running: false, sourceIds: [], trigger: 'manual' })
-    }
-  })
-
-  // 渲染进程挂载时同步探查状态：覆盖订阅注册前已开始的后台自动刷新
-  handleIpc(IPC.PRICING_PROBE_STATUS, () => pricingProbeState)
-}
-
-/** 定价探查自动刷新定时器句柄（模块级，设置变更时可重置） */
-let pricingAutoRefreshTimer: NodeJS.Timeout | null = null
-/** 调度世代：每次重新调度 +1，丢弃旧一轮仍在运行的任务对定时器的覆盖 */
-let pricingAutoRefreshEpoch = 0
-
-/**
- * 定价探查自动刷新：先探查一次，之后严格按 autoRefreshSeconds（秒）轮回；默认关闭（>0 时启用）。
- * 可重复调用以按最新配置重新调度（设置变更时由 reschedulePricingAutoRefresh 触发）。
- */
-function schedulePricingAutoRefresh(initialDelayMs = 10_000): void {
-  const epoch = ++pricingAutoRefreshEpoch
-  if (pricingAutoRefreshTimer) {
-    clearTimeout(pricingAutoRefreshTimer)
-    pricingAutoRefreshTimer = null
-  }
-
-  const runOnce = async () => {
-    if (epoch !== pricingAutoRefreshEpoch) return
-    try {
-      const { autoRefreshSeconds, sources } = getPricingProbeConfig()
-      if (autoRefreshSeconds <= 0) return
-      // 手动探查进行中：跳过本轮（不与用户操作并发／不覆盖 UI 状态），等下一个周期
-      if (pricingProbeState.running) return
-      const enabled = sources.filter((s) => s.enabled && sourceHasConfiguredKey(s))
-      if (enabled.length === 0) return
-
-      const probed = readAppSettings().probedPricing
-
-      const cutoff = Date.now() - autoRefreshSeconds * 1000
-      const stale = enabled.filter((s) => {
-        const last = probed.filter((e) => e.sourceId === s.id).reduce((max, e) => Math.max(max, e.fetchedAt), 0)
-        return last < cutoff
-      })
-      if (stale.length === 0) return
-
-      const model = resolveProbeModel()
-      if (!model) {
-        console.warn('[PricingProbe] auto-refresh skipped: no probe model available')
-        return
-      }
-      console.log(`[PricingProbe] auto-refresh ${stale.length} stale source(s)`)
-      // 执行前预警：后台自动刷新定价同样会调用大模型，弹悬浮通知告知。
-      // 模型需显示「厂商名 · 模型ID」而非只显示模型 ID（模型 ID 可能与官方同名，如 deepseek/deepseek-v4-flash 实际走 Command Code 中转端点）
-      const probeProviderName =
-        getAllProviders().find((p) => p.id === model.providerId)?.name ?? model.baseUrl
-      sendToastToRenderer({
-        type: 'warning',
-        title: '定价自动刷新将消耗 Token',
-        message: `将对 ${stale.length} 个过期定价源调用 ${probeProviderName} · ${model.modelId} 探查，产生 Token 消耗`
-      })
-      // 运行状态广播：设置页打开时同样显示「正在刷新」进度并禁用探查按钮
-      setPricingProbeState({ running: true, sourceIds: stale.map((s) => s.id), trigger: 'auto' })
-      let results: PricingProbeResultItem[] = []
-      try {
-        results = await probeSources(stale, model, emitProbeProgress)
-      } finally {
-        setPricingProbeState({ running: false, sourceIds: [], trigger: 'auto', results })
-      }
-      // 完成后结果通知（UI 不在设置页也能看到）；详情在「设置 → 定价」
-      const okCount = results.filter((r) => r.ok).length
-      sendToastToRenderer({
-        type: okCount === results.length ? 'success' : 'warning',
-        title: '定价自动刷新完成',
-        message: `${okCount}/${results.length} 个源更新成功（设置 → 定价 查看详情）`,
-        duration: 4000
-      })
-    } catch (err) {
-      console.error('[PricingProbe] auto-refresh failed:', err)
-    } finally {
-      if (epoch === pricingAutoRefreshEpoch) scheduleNext()
-    }
-  }
-
-  const scheduleNext = () => {
-    if (pricingAutoRefreshTimer) {
-      clearTimeout(pricingAutoRefreshTimer)
-      pricingAutoRefreshTimer = null
-    }
-    const { autoRefreshSeconds } = getPricingProbeConfig()
-    if (autoRefreshSeconds <= 0) return
-    pricingAutoRefreshTimer = setTimeout(runOnce, autoRefreshSeconds * 1000)
-  }
-
-  // 首次探查：启动后 10s（或设置变更后 5s），之后按设置的间隔轮回
-  pricingAutoRefreshTimer = setTimeout(runOnce, initialDelayMs)
-}
-
-/** 定价探查设置变更后重新调度：清旧定时器，约 5s 后先探查一次，再按最新间隔轮回 */
-function reschedulePricingAutoRefresh(): void {
-  schedulePricingAutoRefresh(5_000)
 }
 
 app.whenReady().then(async () => {
@@ -1062,9 +902,6 @@ app.whenReady().then(async () => {
 
   // Register IPC handlers
   registerIpcHandlers()
-
-  // 定价探查自动刷新（默认关闭，autoRefreshSeconds>0 时启用）
-  schedulePricingAutoRefresh()
 
   // Command Code 用量后台采集（本地累计的数据来源；间隔从设置读取，0 = 关闭）
   startUsageCollector()
@@ -1142,11 +979,6 @@ app.on('before-quit', (e) => {
   }
   stopUsageCollector()
   stopGatewayServer()
-  // 退出前清掉定价自动刷新定时器：避免退出流程中仍有探查任务在跑
-  if (pricingAutoRefreshTimer) {
-    clearTimeout(pricingAutoRefreshTimer)
-    pricingAutoRefreshTimer = null
-  }
   getDatabase().flush()
 })
 

@@ -1,18 +1,15 @@
 import React, { useEffect, useState } from 'react'
 import { useSettingsStore } from '../store/settingsStore'
 import { useConfigStore } from '../store/configStore'
-import { useProbeStore, probeResultsToMessages, type PricingSortKey } from '../store/probeStore'
-import { useNotificationStore } from '../store/notificationStore'
-import { formatCost } from '../lib/usageFormat'
-import { Plus, Trash2, RefreshCw, Eye, EyeOff, Save, Sparkles, X, Mountain, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Zap, Pencil } from 'lucide-react'
-import type { PricingConfig, SubModelConfig, AggregatorConfig, TitleSettings, ProbedPricingEntry, ProbedUsageLimits, PricingProbeSource, PricingWindow, Provider, ProviderAccount, MoaArchitecture } from '../../../shared/types'
-import { BUILT_IN_PROVIDER_TEMPLATES, defaultPricingProbeUrlByName } from '../../../shared/defaults'
+import { Plus, Trash2, Eye, EyeOff, Save, X, Pencil, RefreshCw } from 'lucide-react'
+import type { SubModelConfig, AggregatorConfig, TitleSettings, Provider, ProviderAccount, MoaArchitecture } from '../../../shared/types'
+import { BUILT_IN_PROVIDER_TEMPLATES } from '../../../shared/defaults'
 import { splitModelKey } from '../../../shared/modelKey'
 import { hasProviderAccess, isLocalBaseUrl } from '../../../shared/providerAccess'
 import ExpertTeamSection from './ExpertTeamSection'
 import { switchSeatModel } from '../utils/expertTeam'
 
-type SettingsSection = 'moa' | 'providers' | 'network' | 'display' | 'pricing' | 'title'
+type SettingsSection = 'moa' | 'providers' | 'network' | 'display' | 'title'
 
 export default function SettingsPanel({ onClose }: { onClose?: () => void }) {
   const { settings, loaded, loadSettings, updateSetting } = useSettingsStore()
@@ -37,8 +34,7 @@ export default function SettingsPanel({ onClose }: { onClose?: () => void }) {
     { key: 'providers', label: '厂商' },
     { key: 'network', label: '网络代理' },
     { key: 'title', label: '对话标题' },
-    { key: 'display', label: '显示设置' },
-    { key: 'pricing', label: '定价' }
+    { key: 'display', label: '显示设置' }
   ]
 
   return (
@@ -159,9 +155,6 @@ export default function SettingsPanel({ onClose }: { onClose?: () => void }) {
           </SettingRow>
         </div>
       )}
-
-      {/* Pricing Section（每个定价源内含自动探查 + 手动定价覆盖） */}
-      {activeSection === 'pricing' && <ProbeSection />}
 
       {/* Title Settings Section */}
       {activeSection === 'title' && <TitleSettingsSection />}
@@ -792,7 +785,7 @@ function ProvidersSection() {
                 <button
                   onClick={() => setEditing(p)}
                   className="p-1.5 text-muted-foreground hover:text-foreground rounded-md hover:bg-accent/50 transition-colors"
-                  title="编辑厂商（多账号 / 通道 / 订阅费 / 密钥）"
+                  title="编辑厂商（多账号 / 密钥）"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
@@ -806,13 +799,6 @@ function ProvidersSection() {
               </div>
             </div>
             <div className="text-muted-foreground truncate text-xs">{p.baseUrl}</div>
-            {p.billing === 'plan' && (
-              <div className="text-xs text-muted-foreground">
-                {p.plan
-                  ? `订阅费 ${p.plan.currency === 'CNY' ? '¥' : '$'}${p.plan.amount}/月`
-                  : '未配置订阅费，按单价估算'}
-              </div>
-            )}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <span className="text-green-500">●</span>
@@ -854,54 +840,27 @@ function ProvidersSection() {
   )
 }
 
-/** 周期起始日（date input 值 'YYYY-MM-DD'）→ epoch ms；空/非法 → undefined（缺省当月 1 号） */
-const parsePlanAnchor = (dateStr: string): number | undefined => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
-  if (!m) return undefined
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime()
-}
-
-/** epoch ms → date input 值 'YYYY-MM-DD'（本地时区）；无值 → '' */
-const formatPlanAnchor = (ts?: number): string => {
-  if (!ts) return ''
-  const d = new Date(ts)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-
 /** 账号草稿：编辑厂商时先改本地、点「保存」统一提交；id=null 表示尚未落库的待建账号 */
 interface AccountDraft {
   id: string | null
   label: string
-  billing: 'usage' | 'plan'
-  planAmount: string
-  planCurrency: 'CNY' | 'USD'
-  planDate: string
   apiKey: string
 }
 
 const emptyAccountDraft = (): AccountDraft => ({
   id: null,
   label: '',
-  billing: 'usage',
-  planAmount: '',
-  planCurrency: 'CNY',
-  planDate: '',
   apiKey: ''
 })
 
 const toAccountDraft = (a: ProviderAccount): AccountDraft => ({
   id: a.id,
   label: a.label,
-  billing: a.billing,
-  planAmount: a.plan ? String(a.plan.amount) : '',
-  planCurrency: a.plan?.currency ?? 'CNY',
-  planDate: formatPlanAnchor(a.plan?.anchorTs),
   apiKey: a.apiKey
 })
 
-/** 草稿账号的展示名：有备注名用备注名，否则用通道名 */
-const accountDraftName = (d: AccountDraft): string => d.label.trim() || (d.billing === 'plan' ? 'Plan' : '按量')
+/** 草稿账号的展示名：有备注名用备注名，否则用序号占位（展示用，落库仍可为空） */
+const accountDraftName = (d: AccountDraft, i: number): string => d.label.trim() || `账号 ${i + 1}`
 
 function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () => void; onDone: () => void; editingProvider?: Provider }) {
   const editing = !!editingProvider
@@ -909,16 +868,10 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
   const [baseUrl, setBaseUrl] = useState(editingProvider?.baseUrl ?? '')
   // 新建模式：单账号，字段与旧版一致（账号落库由 addProvider 一并完成）
   const [apiKey, setApiKey] = useState(editingProvider?.apiKey ?? '')
-  // 计费通道：'usage' = 按量（默认）| 'plan' = 订阅/Token 包
-  const [billing, setBilling] = useState<'usage' | 'plan'>(editingProvider?.billing ?? 'usage')
-  // Plan 三件套：每期消费金额（留空 = 未配置）/ 币种 / 周期起始日
-  const [planAmount, setPlanAmount] = useState(editingProvider?.plan ? String(editingProvider.plan.amount) : '')
-  const [planCurrency, setPlanCurrency] = useState<'CNY' | 'USD'>(editingProvider?.plan?.currency ?? 'CNY')
-  const [planDate, setPlanDate] = useState(formatPlanAnchor(editingProvider?.plan?.anchorTs))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // ── 编辑模式：账号层（同来源可挂多个账号，通道/订阅费/Key 各归各的账号）──
+  // ── 编辑模式：账号层（同来源可挂多个账号，通道/Key 各归各的账号）──
   const [drafts, setDrafts] = useState<AccountDraft[]>(() => (editingProvider?.accounts ?? []).map(toAccountDraft))
   const [sel, setSel] = useState(() => {
     if (!editingProvider) return 0
@@ -946,7 +899,7 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
   const addDraft = () => {
     setDrafts((list) => [
       ...list,
-      { id: null, label: '', billing: 'usage', planAmount: '', planCurrency: 'CNY', planDate: '', apiKey: '' }
+      { id: null, label: '', apiKey: '' }
     ])
     setSel(drafts.length)
   }
@@ -964,19 +917,8 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
     setActiveSel((a) => (nextRemoved.includes(drafts[a]?.id ?? '') ? 0 : fix(a)))
   }
 
-  /** 草稿 → 提交用 Plan 对象：非 plan 通道 / 金额非正数 / 留空 → null（清空订阅费，回退单价链） */
-  const buildPlan = (d: AccountDraft): { amount: number; currency: 'CNY' | 'USD'; anchorTs?: number } | null => {
-    if (d.billing !== 'plan' || d.planAmount.trim() === '') return null
-    const amount = Number(d.planAmount)
-    if (!Number.isFinite(amount) || amount < 0) throw new Error('每期消费金额需为不小于 0 的数字')
-    const anchorTs = parsePlanAnchor(d.planDate)
-    return { amount, currency: d.planCurrency, ...(anchorTs !== undefined ? { anchorTs } : {}) }
-  }
-
-  const accountPayload = (d: AccountDraft, plan: { amount: number; currency: 'CNY' | 'USD'; anchorTs?: number } | null) => ({
+  const accountPayload = (d: AccountDraft) => ({
     label: d.label.trim(),
-    billing: d.billing,
-    ...(plan ? { plan } : {}),
     apiKey: d.apiKey.trim()
   })
 
@@ -1001,16 +943,6 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
       setError('至少保留一个账号')
       return
     }
-    // 账号草稿统一先行校验：金额非法在提交前拦下，避免改到一半才发现（部分账号已提交）
-    let draftPlans: Array<{ amount: number; currency: 'CNY' | 'USD'; anchorTs?: number } | null>
-    let newPlan: { amount: number; currency: 'CNY' | 'USD'; anchorTs?: number } | null
-    try {
-      draftPlans = drafts.map((d) => buildPlan(d))
-      newPlan = buildPlan({ ...emptyAccountDraft(), billing, planAmount, planCurrency, planDate })
-    } catch (err) {
-      setError(String(err instanceof Error ? err.message : err))
-      return
-    }
     setSaving(true)
     setError(null)
     try {
@@ -1019,8 +951,6 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
           name: name.trim(),
           baseUrl: finalBaseUrl,
           apiKey: apiKey.trim(),
-          billing,
-          ...(newPlan ? { plan: newPlan } : {})
         })
         if (res.success) {
           onDone()
@@ -1045,7 +975,7 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
       for (let i = 0; i < drafts.length; i++) {
         const d = drafts[i]
         if (d.id === null) {
-          const r = await window.moaAPI.addProviderAccount(editingProvider.id, accountPayload(d, draftPlans[i] ?? null))
+          const r = await window.moaAPI.addProviderAccount(editingProvider.id, accountPayload(d))
           if (!r.success) {
             setError(String(r.error || '添加账号失败'))
             return
@@ -1055,13 +985,9 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
         }
         const orig = editingProvider.accounts.find((a) => a.id === d.id)
         if (!orig) continue
-        const plan = draftPlans[i] ?? null
-        const planChanged = JSON.stringify(plan ?? null) !== JSON.stringify(orig.plan ?? null)
-        if (d.label.trim() !== orig.label || d.billing !== orig.billing || planChanged) {
+        if (d.label.trim() !== orig.label) {
           const r = await window.moaAPI.updateProviderAccount(d.id, {
-            label: d.label.trim(),
-            billing: d.billing,
-            plan
+            label: d.label.trim()
           })
           if (!r.success) {
             setError(String(r.error || '保存账号失败'))
@@ -1147,7 +1073,7 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
               placeholder="例如：https://api.openai.com/v1"
             />
           </div>
-          {/* ── 新建：单账号（Key / 通道 / 订阅费与旧版一致）；编辑时这些字段下沉到下方「账号」区 ── */}
+          {/* ── 新建：单账号（Key 与旧版一致）；编辑时下沉到下方「账号」区 ── */}
           {!editing && (
           <>
           <div>
@@ -1161,67 +1087,6 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
             />
           </div>
 
-          {/* 计费通道：按量（默认）/ Plan（订阅·Token 包） */}
-          <div>
-            <label className="text-xs text-muted-foreground block mb-1">计费通道</label>
-            <div className="flex items-center gap-1 bg-muted rounded-lg p-0.5 w-fit">
-              {(['usage', 'plan'] as const).map((b) => (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => setBilling(b)}
-                  className={`px-3 py-1 text-xs rounded-md transition-colors ${
-                    billing === b
-                      ? 'bg-background text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {b === 'usage' ? '按量' : 'Plan（订阅）'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Plan 三件套：每期消费金额 / 币种 / 周期起始日（读时按月分桶摊销） */}
-          {billing === 'plan' && (
-            <div className="space-y-2 rounded-md border border-border bg-muted/30 p-2">
-              <div className="flex items-end gap-2">
-                <div className="flex-1 min-w-0">
-                  <label className="text-xs text-muted-foreground block mb-1">每期消费金额（月）</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={planAmount}
-                    onChange={(e) => setPlanAmount(e.target.value)}
-                    placeholder="如：68（留空 = 未配置，按单价估算）"
-                    className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-muted-foreground block mb-1">币种</label>
-                  <select
-                    value={planCurrency}
-                    onChange={(e) => setPlanCurrency(e.target.value as 'CNY' | 'USD')}
-                    className="rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                  >
-                    <option value="CNY">CNY（¥）</option>
-                    <option value="USD">USD（$）</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="text-xs text-muted-foreground block mb-1">周期起始日</label>
-                <input
-                  type="date"
-                  value={planDate}
-                  onChange={(e) => setPlanDate(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-                <p className="text-[10px] text-muted-foreground mt-1">摊销按月分桶，缺省当月 1 号；年费÷12 填入</p>
-              </div>
-            </div>
-          )}
           </>
           )}
 
@@ -1253,7 +1118,7 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
                   }`}
                   title={d.label || undefined}
                 >
-                  {accountDraftName(d)}
+                  {accountDraftName(d, i)}
                   {d.id !== null && activeSel === i && (
                     <span className="ml-1 text-[10px] text-primary">当前</span>
                   )}
@@ -1273,66 +1138,6 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
             </div>
 
             <div>
-              <label className="text-xs text-muted-foreground block mb-1">该账号的计费通道</label>
-              <div className="flex items-center gap-1 bg-muted rounded-lg p-0.5 w-fit">
-                {(['usage', 'plan'] as const).map((b) => (
-                  <button
-                    key={b}
-                    type="button"
-                    onClick={() => patchDraft(sel, { billing: b })}
-                    className={`px-3 py-1 text-xs rounded-md transition-colors ${
-                      cur.billing === b
-                        ? 'bg-background text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {b === 'usage' ? '按量' : 'Plan（订阅）'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {cur.billing === 'plan' && (
-              <div className="space-y-2 rounded-md border border-border bg-muted/40 p-2">
-                <div className="flex items-end gap-2">
-                  <div className="flex-1 min-w-0">
-                    <label className="text-xs text-muted-foreground block mb-1">每期消费金额（月）</label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={cur.planAmount}
-                      onChange={(e) => patchDraft(sel, { planAmount: e.target.value })}
-                      placeholder="如：68（留空 = 未配置，按单价估算）"
-                      className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-muted-foreground block mb-1">币种</label>
-                    <select
-                      value={cur.planCurrency}
-                      onChange={(e) => patchDraft(sel, { planCurrency: e.target.value as 'CNY' | 'USD' })}
-                      className="rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option value="CNY">CNY（¥）</option>
-                      <option value="USD">USD（$）</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs text-muted-foreground block mb-1">周期起始日</label>
-                  <input
-                    type="date"
-                    value={cur.planDate}
-                    onChange={(e) => patchDraft(sel, { planDate: e.target.value })}
-                    className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                  <p className="text-[10px] text-muted-foreground mt-1">摊销按月分桶，缺省当月 1 号；年费÷12 填入</p>
-                </div>
-              </div>
-            )}
-
-            <div>
               <label className="text-xs text-muted-foreground block mb-1">该账号的 API Key（回环地址可留空）</label>
               <input
                 type="password"
@@ -1349,7 +1154,7 @@ function AddProviderDialog({ onClose, onDone, editingProvider }: { onClose: () =
                 onClick={() => setActiveSel(sel)}
                 disabled={activeSel === sel}
                 className="px-2 py-1 text-xs rounded-md border border-border text-muted-foreground hover:text-foreground disabled:opacity-40"
-                title="调用与成本记账改用该账号"
+                title="调用改用该账号"
               >
                 {activeSel === sel ? '当前使用中' : '设为当前账号'}
               </button>
@@ -1529,1028 +1334,5 @@ function ToggleSwitch({ checked, onChange }: { checked: boolean; onChange: (v: b
         }`}
       />
     </button>
-  )
-}
-
-/** 星期选择（显示顺序周一到周日），value 遵循 JS getDay()：0=周日..6=周六 */
-const WEEKDAY_LABELS: { label: string; value: number }[] = [
-  { label: '一', value: 1 },
-  { label: '二', value: 2 },
-  { label: '三', value: 3 },
-  { label: '四', value: 4 },
-  { label: '五', value: 5 },
-  { label: '六', value: 6 },
-  { label: '日', value: 0 }
-]
-const ALL_DAYS = WEEKDAY_LABELS.map((d) => d.value)
-
-/** 星期数组 → 可读文本：每天 / 工作日 / 周末 / 周一、周三 */
-const daysLabel = (days?: number[]): string => {
-  if (!days || days.length === 0) return '每天'
-  const set = new Set(days)
-  if (days.length === 5 && [1, 2, 3, 4, 5].every((d) => set.has(d))) return '工作日'
-  if (days.length === 2 && [0, 6].every((d) => set.has(d))) return '周末'
-  return [...days]
-    .sort((a, b) => {
-      const ra = a === 0 ? 7 : a
-      const rb = b === 0 ? 7 : b
-      return ra - rb
-    })
-    .map((d) => WEEKDAY_LABELS.find((x) => x.value === d)?.label ?? '')
-    .join('、')
-}
-
-function PricingRow({
-  modelId,
-  config,
-  onChange,
-  onRemove,
-  unitLabel = '$/M',
-  probedWindows,
-  probedTimezone,
-  probedMonthlyCredits,
-  probedUsageLimits,
-  showMonthlyCredits,
-  showUsageLimits,
-  currency = 'USD'
-}: {
-  modelId: string
-  config: PricingConfig
-  onChange: (cfg: PricingConfig) => void
-  onRemove: () => void
-  unitLabel?: string
-  /** 探查到的官方峰谷窗口（只读展示） */
-  probedWindows?: PricingWindow[]
-  probedTimezone?: string
-  /** 探查到的月度额度（Monthly credits，只读展示） */
-  probedMonthlyCredits?: number
-  /** 探查到的用量限额（官方估算请求数，只读展示） */
-  probedUsageLimits?: ProbedUsageLimits
-  /** 是否显示「月额度」/「Usage limits」列（源级条件，须与表头一致） */
-  showMonthlyCredits?: boolean
-  showUsageLimits?: boolean
-  /** 货币（月额度格式化用；与 formatCost 的口径一致） */
-  currency?: 'CNY' | 'USD'
-}) {
-  const [editingKey, setEditingKey] = useState(false)
-  const [keyDraft, setKeyDraft] = useState(modelId)
-  const [showWindows, setShowWindows] = useState(false)
-
-  const windows = config.windows ?? []
-  const timezone = config.timezone ?? probedTimezone ?? 'Asia/Shanghai'
-  const hasManualWindows = windows.length > 0
-  const hasProbedWindows = (probedWindows?.length ?? 0) > 0
-
-  const updateWindow = (idx: number, patch: Partial<PricingWindow>) => {
-    const next = windows.map((w, i) => (i === idx ? { ...w, ...patch } : w))
-    onChange({ ...config, windows: next, timezone })
-  }
-  const removeWindow = (idx: number) => {
-    const next = windows.filter((_, i) => i !== idx)
-    onChange({ ...config, windows: next.length ? next : undefined, timezone })
-  }
-  const addWindow = () => {
-    const next = [...windows, { start: '09:00', end: '23:00', input: 0, output: 0 }]
-    onChange({ ...config, windows: next, timezone })
-  }
-  /** 切换某窗口适用星期；全选后归一为 undefined（= 每天） */
-  const toggleWindowDay = (idx: number, day: number) => {
-    const cur = windows[idx].days ?? ALL_DAYS
-    const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day]
-    updateWindow(idx, { days: next.length === ALL_DAYS.length ? undefined : next })
-  }
-
-  const numInputCls =
-    'min-w-0 flex-1 text-right rounded border border-input bg-background px-1 py-1 text-xs text-foreground placeholder:text-muted-foreground/60'
-
-  // 只读额度列文本：月额度（原币格式化）与 Usage limits（5 小时 / 每周 / 每月 请求数）
-  const mcText = probedMonthlyCredits !== undefined ? formatCost(probedMonthlyCredits, currency) : '—'
-  const ul = probedUsageLimits
-  const hasUl = !!ul && (ul.fiveHour !== undefined || ul.weekly !== undefined || ul.monthly !== undefined)
-  const cellNum = (v: number | undefined) => (v !== undefined ? v.toLocaleString() : '—')
-  const ulText = hasUl ? `${cellNum(ul!.fiveHour)} / ${cellNum(ul!.weekly)} / ${cellNum(ul!.monthly)}` : '—'
-  const extraCols = (showMonthlyCredits ? 1 : 0) + (showUsageLimits ? 1 : 0)
-
-  return (
-    <>
-      <tr className="border-b border-border/50 group hover:bg-accent/20">
-        <td className="py-1.5 px-2">
-          {editingKey ? (
-            <input
-              autoFocus
-              value={keyDraft}
-              onChange={(e) => setKeyDraft(e.target.value)}
-              onBlur={() => setEditingKey(false)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') setEditingKey(false)
-                if (e.key === 'Escape') { setKeyDraft(modelId); setEditingKey(false) }
-              }}
-              className="w-full rounded border border-input bg-background px-1.5 py-0.5 text-xs text-foreground"
-            />
-          ) : (
-            <button
-              onClick={() => setEditingKey(true)}
-              className="block w-full break-all text-left text-xs font-mono text-foreground hover:text-primary"
-              title={`${modelId}（点击编辑）`}
-            >
-              {modelId}
-            </button>
-          )}
-        </td>
-        <td className="py-1.5 px-1">
-          <div className="flex items-center gap-1 w-[64px] ml-auto">
-            <input
-              type="number"
-              step="0.001"
-              min={0}
-              value={config.input ?? ''}
-              placeholder="未探到"
-              onChange={(e) => onChange({ ...config, input: e.target.value === '' ? undefined : Number(e.target.value) })}
-              className={numInputCls}
-            />
-          </div>
-        </td>
-        <td className="py-1.5 px-1">
-          <div className="flex items-center gap-1 w-[64px] ml-auto">
-            <input
-              type="number"
-              step="0.001"
-              min={0}
-              value={config.output ?? ''}
-              placeholder="未探到"
-              onChange={(e) => onChange({ ...config, output: e.target.value === '' ? undefined : Number(e.target.value) })}
-              className={numInputCls}
-            />
-          </div>
-        </td>
-        <td className="py-1.5 px-1">
-          <div className="flex items-center gap-1 w-[64px] ml-auto">
-            <input
-              type="number"
-              step="0.001"
-              min={0}
-              value={config.cacheRead ?? ''}
-              placeholder="未探到"
-              onChange={(e) => onChange({ ...config, cacheRead: e.target.value === '' ? undefined : Number(e.target.value) })}
-              className={numInputCls}
-            />
-          </div>
-        </td>
-        <td className="py-1.5 px-1">
-          <div className="flex items-center gap-1 w-[64px] ml-auto">
-            <input
-              type="number"
-              step="0.001"
-              min={0}
-              value={config.cacheCreation ?? ''}
-              placeholder="未探到"
-              onChange={(e) => onChange({ ...config, cacheCreation: e.target.value === '' ? undefined : Number(e.target.value) })}
-              className={numInputCls}
-            />
-          </div>
-        </td>
-        {showMonthlyCredits && (
-          <td
-            className="py-1.5 px-1 text-right text-xs tabular-nums text-muted-foreground"
-            title="该模型月度额度（订阅计划页 Monthly credits，只读）"
-          >
-            {mcText}
-          </td>
-        )}
-        {showUsageLimits && (
-          <td
-            className="py-1.5 px-1 text-right text-[10px] tabular-nums text-muted-foreground whitespace-nowrap"
-            title={
-              hasUl
-                ? '官方估算请求数：5 小时 / 每周 / 每月（只读）'
-                : '暂无用量限额数据（计划页 Usage limits 区块抓取后显示）'
-            }
-          >
-            {ulText}
-          </td>
-        )}
-        <td className="py-1.5 px-1">
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setShowWindows((v) => !v)}
-              className="text-muted-foreground hover:text-primary"
-              title="峰谷定价（多时段）"
-            >
-              <Mountain className={`w-3.5 h-3.5 ${showWindows ? 'text-primary' : ''}`} />
-            </button>
-            {(hasManualWindows || hasProbedWindows) && (
-              <span
-                className="text-[10px] text-muted-foreground whitespace-nowrap"
-                title={`手动 ${windows.length} 段 / 探查 ${probedWindows?.length ?? 0} 段`}
-              >
-                {windows.length + (probedWindows?.length ?? 0)}
-              </span>
-            )}
-            <button
-              onClick={onRemove}
-              className="text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity text-xs"
-              title="删除此定价覆盖"
-            >
-              ✕
-            </button>
-          </div>
-        </td>
-      </tr>
-      {showWindows && (
-        <tr className="border-b border-border/50 bg-accent/10">
-          <td colSpan={6 + extraCols} className="py-2 px-3">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground">峰谷定价（多时段）</span>
-                <button
-                  onClick={addWindow}
-                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
-                  title="添加一个峰谷时段"
-                >
-                  <Plus className="w-3 h-3" /> 添加时段
-                </button>
-              </div>
-
-              {/* 时区 */}
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-muted-foreground">时区</span>
-                <input
-                  type="text"
-                  value={timezone}
-                  onChange={(e) => onChange({ ...config, timezone: e.target.value.trim() || undefined })}
-                  placeholder="Asia/Shanghai"
-                  className="w-44 rounded border border-input bg-background px-1.5 py-0.5 text-xs text-foreground placeholder:text-muted-foreground/60"
-                />
-                <span className="text-muted-foreground/70">命中窗口则用窗口价，否则用基础价</span>
-              </div>
-
-              {/* 手动峰谷窗口（多时段） */}
-              {windows.length > 0 && (
-                <div className="space-y-1">
-                  {windows.map((w, i) => (
-                    <div key={i} className="flex flex-wrap items-center gap-1.5">
-                      {/* 星期多选 + 快捷按钮 */}
-                      <div className="flex items-center gap-0.5" title={`适用星期：${daysLabel(w.days)}`}>
-                        {[
-                          { label: '工作日', days: [1, 2, 3, 4, 5] },
-                          { label: '周末', days: [0, 6] }
-                        ].map((q) => {
-                          const cur = w.days ?? ALL_DAYS
-                          const active =
-                            q.days.length === cur.length && q.days.every((d) => cur.includes(d))
-                          return (
-                            <button
-                              key={q.label}
-                              onClick={() => updateWindow(i, { days: q.days })}
-                              className={`h-5 rounded px-1 text-[10px] leading-none flex items-center justify-center border transition-colors ${
-                                active
-                                  ? 'bg-primary text-primary-foreground border-primary'
-                                  : 'border-input text-muted-foreground hover:bg-accent'
-                              }`}
-                              title={q.label}
-                            >
-                              {q.label}
-                            </button>
-                          )
-                        })}
-                        {WEEKDAY_LABELS.map((d) => {
-                          const active = (w.days ?? ALL_DAYS).includes(d.value)
-                          return (
-                            <button
-                              key={d.value}
-                              onClick={() => toggleWindowDay(i, d.value)}
-                              className={`h-5 min-w-5 rounded px-0.5 text-[10px] leading-none flex items-center justify-center border transition-colors ${
-                                active
-                                  ? 'bg-primary text-primary-foreground border-primary'
-                                  : 'border-input text-muted-foreground hover:bg-accent'
-                              }`}
-                              title={d.label}
-                            >
-                              {d.label}
-                            </button>
-                          )
-                        })}
-                      </div>
-                      <input
-                        type="time"
-                        value={w.start}
-                        onChange={(e) => updateWindow(i, { start: e.target.value })}
-                        className="rounded border border-input bg-background px-1 py-0.5 text-xs text-foreground"
-                      />
-                      <span className="text-[10px] text-muted-foreground">至</span>
-                      <input
-                        type="time"
-                        value={w.end}
-                        onChange={(e) => updateWindow(i, { end: e.target.value })}
-                        className="rounded border border-input bg-background px-1 py-0.5 text-xs text-foreground"
-                      />
-                      <span className="ml-1 text-[10px] text-muted-foreground">输入</span>
-                      <input
-                        type="number"
-                        step="0.001"
-                        min={0}
-                        value={w.input}
-                        onChange={(e) => updateWindow(i, { input: Number(e.target.value) || 0 })}
-                        className="w-20 rounded border border-input bg-background px-1.5 py-0.5 text-xs text-foreground"
-                      />
-                      <span className="text-[10px] text-muted-foreground">{unitLabel}</span>
-                      <span className="ml-1 text-[10px] text-muted-foreground">输出</span>
-                      <input
-                        type="number"
-                        step="0.001"
-                        min={0}
-                        value={w.output}
-                        onChange={(e) => updateWindow(i, { output: Number(e.target.value) || 0 })}
-                        className="w-20 rounded border border-input bg-background px-1.5 py-0.5 text-xs text-foreground"
-                      />
-                      <span className="text-[10px] text-muted-foreground">{unitLabel}</span>
-                      <button
-                        onClick={() => removeWindow(i)}
-                        className="text-muted-foreground hover:text-destructive"
-                        title="删除该时段"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* 探查到的官方峰谷（只读） */}
-              {hasProbedWindows && (
-                <div className="text-xs text-muted-foreground">
-                  <div className="mb-0.5 font-medium text-foreground">探查到的官方峰谷（只读）</div>
-                  {probedWindows!.map((w, i) => (
-                    <div key={i} className="tabular-nums">
-                      {daysLabel(w.days)}　{w.start}–{w.end}　输入 {w.input} / 输出 {w.output} {unitLabel}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </td>
-        </tr>
-      )}
-    </>
-  )
-}
-
-// ── Pricing Probe Section（官方定价探查）──
-
-/** 宽松归一化键：小写 + 分隔符/括号 → 空格（与主进程 probe.ts 的匹配口径一致；用于历史旧形态条目兜底） */
-function looseModelKey(s: string): string {
-  return s
-    .trim()
-    .toLowerCase()
-    .replace(/[-‐‑‒–—―_./,()]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/**
- * 探查 pattern 与模型 ID 是否视为同一模型。
- * 新探条目 pattern 已规范化到 /models ID（精确/前缀即命中）；此处的归一化兜底覆盖两类历史数据：
- * 旧形态显示名（"Kimi K3" ↔ "moonshotai/Kimi-K3"）与带厂商前缀的条目（"Qwen/Qwen3.8-Max" ↔ "Qwen/Qwen3.8-Max"）。
- */
-function probedPatternMatches(pattern: string, modelId: string): boolean {
-  if (!pattern) return false
-  if (pattern === modelId || modelId.startsWith(pattern)) return true
-  const p = looseModelKey(pattern)
-  const m = looseModelKey(modelId)
-  if (!p || !m) return false
-  return m === p || m.endsWith(` ${p}`) || m.includes(` ${p} `) || p.endsWith(` ${m}`) || p.includes(` ${m} `)
-}
-
-function ProbeSection() {
-  const { settings, loadSettings, updateSetting } = useSettingsStore()
-  const providers = useConfigStore((s) => s.providers)
-  const probeCfg = settings.pricingProbe
-  const sources = probeCfg?.sources ?? []
-  const probed = Array.isArray(settings.probedPricing) ? settings.probedPricing : []
-  // 探查运行状态放全局 store：切换页面组件卸载后仍能保留"探查中"状态
-  const { busy, runningIds, messages, progress, setBusy, setRunningIds, setMessages, setProgress, collapsed, toggleCollapsed, sorts, setSort } =
-    useProbeStore()
-
-  // 探查运行状态与进度由全局订阅（probeStore.initProbeStateSubscription，App 挂载时建立）
-  // 统一维护：后台自动刷新期间打开本页同样能看到「正在刷新」与进度
-
-  // 探查模型选项（仅列可用厂商的模型：有 Key 或回环地址，探查需要真实调用）
-  const modelOptions = providers
-    .filter((p) => hasProviderAccess(p))
-    .flatMap((p) =>
-      (p.models || []).map((m) => ({
-        label: `${p.name} · ${m.id}`,
-        value: `${p.id}:${m.id}`
-      }))
-    )
-
-  // 已配置 API Key 的厂商（可绑定为定价源）
-  const keyedProviders = providers.filter((p) => p.apiKey)
-
-  /** 解析源绑定的厂商：优先 providerId，旧数据回退按名称匹配 */
-  const providerForSource = (source: PricingProbeSource): Provider | undefined => {
-    if (source.providerId) return providers.find((p) => p.id === source.providerId)
-    const n = source.name.trim().toLowerCase()
-    if (!n) return undefined
-    return keyedProviders.find((p) => {
-      const pn = p.name.trim().toLowerCase()
-      return pn === n || pn.includes(n) || n.includes(pn)
-    })
-  }
-
-  // 已配置 key 的厂商自动派生为源（无需手动添加）；派生源不持久化
-  const boundProviderIds = new Set<string>()
-  for (const s of sources) {
-    const pid = providerForSource(s)?.id
-    if (pid) boundProviderIds.add(pid)
-  }
-  const autoSources: PricingProbeSource[] = keyedProviders
-    .filter((p) => !boundProviderIds.has(p.id))
-    .map((p) => ({
-      id: `auto:${p.id}`,
-      name: p.name,
-      providerId: p.id,
-      url: defaultPricingProbeUrlByName(p.name),
-      enabled: true
-    }))
-
-  /** 展示的源 = 绑定已配置 key 厂商的手动源 ∪ 自动派生源；未配置 key 的来源不显示 */
-  const visibleSources = [...sources.filter((s) => !!providerForSource(s)), ...autoSources]
-  /** 自动源 = 未持久化的动态派生源（编辑后会物化进 sources 变为手动源） */
-  const isAutoSource = (sourceId: string): boolean => !sources.some((s) => s.id === sourceId)
-
-  const setSources = (next: PricingProbeSource[]) => {
-    updateSetting('pricingProbe', { ...probeCfg, sources: next })
-  }
-
-  const updateSource = (id: string, patch: Partial<PricingProbeSource>) => {
-    if (sources.some((s) => s.id === id)) {
-      // 手动（已持久化）源：直接更新
-      setSources(sources.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-      return
-    }
-    // 自动派生源（auto:*）：首次编辑时物化为持久源，再应用修改
-    const auto = visibleSources.find((s) => s.id === id)
-    if (auto) setSources([...sources, { ...auto, ...patch }])
-  }
-
-  const runProbe = async (ids: string[] | 'all', force = false) => {
-    if (busy) return
-    setBusy(true)
-    setMessages({})
-    setProgress(null)
-    const targets =
-      ids === 'all' ? visibleSources.filter((s) => s.enabled) : visibleSources.filter((s) => ids.includes(s.id))
-    setRunningIds(new Set(targets.map((s) => s.id)))
-    // 执行前预警：定价探查会调用大模型解析定价页，产生 Token 消耗
-    const probeModelLabel = (() => {
-      const pm = probeCfg?.probeModelId
-      if (!pm) return undefined
-      return modelOptions.find((o) => o.value === pm)?.label
-    })()
-    useNotificationStore.getState().push({
-      type: 'warning',
-      title: '定价探查将消耗 Token',
-      message: probeModelLabel
-        ? `将调用 ${probeModelLabel} 解析 ${targets.length} 个定价源，产生 Token 消耗`
-        : `将对 ${targets.length} 个定价源调用大模型解析，产生 Token 消耗`
-    })
-    try {
-      const res = await window.moaAPI.probePricing(targets, force)
-      if (res.success && res.data) {
-        setMessages(probeResultsToMessages(res.data.results))
-      } else {
-        setMessages({ __global: res.error || '探查失败' })
-      }
-      loadSettings()
-    } catch (err) {
-      setMessages({ __global: String(err) })
-    } finally {
-      setBusy(false)
-      setRunningIds(new Set())
-      setProgress(null)
-    }
-  }
-
-  const sourceMeta = (sourceId: string): { entries: ProbedPricingEntry[]; lastFetchedAt: number } => {
-    const entries = probed.filter((e) => e.sourceId === sourceId)
-    const lastFetchedAt = entries.reduce((max, e) => Math.max(max, e.fetchedAt), 0)
-    return { entries, lastFetchedAt }
-  }
-
-  // ── 手动定价覆盖（每个源内）──
-  /** 该源探查到的条目（精确/前缀/归一化宽松匹配模型 ID），用于默认填入与峰谷展示 */
-  const probedEntryFor = (sourceId: string, modelId: string): ProbedPricingEntry | undefined =>
-    probed.find((e) => e.sourceId === sourceId && probedPatternMatches(e.pattern, modelId))
-
-  /** 该源探查到的价格（前缀匹配模型 ID），用于定价框默认填入 */
-  const probedPriceFor = (sourceId: string, modelId: string): PricingConfig | null => {
-    const hit = probedEntryFor(sourceId, modelId)
-    if (!hit) return null
-    return {
-      input: hit.input,
-      output: hit.output,
-      cacheRead: hit.cacheRead,
-      cacheCreation: hit.cacheCreation
-    }
-  }
-
-  /** 官方页计费单位 → 简短缩写（如 per 1M tokens → M；per 1K tokens → K；per request → req） */
-  const unitAbbrev = (unit?: string): string => {
-    if (!unit) return 'M'
-    const u = unit.trim().toLowerCase()
-    if (/1\s*m\s*tokens?|million/i.test(u)) return 'M'
-    if (/1\s*k\s*tokens?/i.test(u)) return 'K'
-    if (/request|call|query/i.test(u)) return 'req'
-    if (/hour/i.test(u)) return 'h'
-    if (/minute/i.test(u)) return 'min'
-    if (/day/i.test(u)) return 'd'
-    if (/image|photo|generation/i.test(u)) return 'img'
-    if (/character|char/i.test(u)) return 'char'
-    const m = u.match(/(\d+\s*[a-z]*)/i)
-    return m ? m[1].trim().replace(/\s+/g, '') : 'M'
-  }
-
-  /** 每条价格按「币种/单位」显示（如 $/M、¥/K）；无探查信息则默认 $/M */
-  const priceUnitLabel = (sourceId: string, modelId: string): string => {
-    const hit = probedEntryFor(sourceId, modelId)
-    const sym = hit?.currency === 'CNY' ? '¥' : '$'
-    return `${sym}/${unitAbbrev(hit?.unit)}`
-  }
-
-  /** 定价框默认显示：手动覆盖 > 官方探查价 > 全空（用户一编辑即转手动覆盖）。空=未探到；0=免费 */
-  const manualPrice = (sourceId: string, modelId: string): PricingConfig =>
-    settings.pricing[modelId] ??
-    probedPriceFor(sourceId, modelId) ??
-    { input: undefined, output: undefined, cacheRead: undefined, cacheCreation: undefined }
-
-  const setManualPrice = (modelId: string, cfg: PricingConfig) => {
-    updateSetting('pricing', { ...settings.pricing, [modelId]: cfg })
-  }
-
-  /** 该源展示的模型 = 自动探查结果 pattern ∪ 绑定厂商 /models 模型名（去重保序，探查结果优先） */
-  const manualModelIds = (source: PricingProbeSource): string[] => {
-    const prov = providerForSource(source)
-    const provModels = (prov?.models ?? []).map((m) => m.id).filter(Boolean)
-    const probedModels = probed
-      .filter((e) => e.sourceId === source.id)
-      .map((e) => e.pattern.trim())
-      .filter(Boolean)
-    const seen = new Set<string>()
-    return [...probedModels, ...provModels].filter((m) => {
-      if (seen.has(m)) return false
-      seen.add(m)
-      return true
-    })
-  }
-
-  const removeManualModel = (modelId: string) => {
-    const next = { ...settings.pricing }
-    delete next[modelId]
-    updateSetting('pricing', next)
-  }
-
-  // ── 表格排序（按模型 ID / 输入 / 输出 / 缓存读 / 缓存写）──
-  /** 可排序列定义（表头点击切换；同列再次点击切换升降序） */
-  const SORT_COLUMNS: { key: PricingSortKey; label: string }[] = [
-    { key: 'modelId', label: '模型 ID' },
-    { key: 'input', label: '输入' },
-    { key: 'output', label: '输出' },
-    { key: 'cacheRead', label: '缓存读' },
-    { key: 'cacheCreation', label: '缓存写' }
-  ]
-  /** 按当前排序状态重排模型 ID 列表；未点击表头时默认按模型 ID 升序。价格取展示值（手动覆盖 > 探查价），undefined（未探到）恒排最后 */
-  const sortModelIds = (sourceId: string, ids: string[]): string[] => {
-    const sort = sorts[sourceId]
-    const key = sort?.key ?? 'modelId'
-    const dir = (sort?.dir ?? 'asc') === 'asc' ? 1 : -1
-    const originalIndex = new Map(ids.map((m, i) => [m, i]))
-    if (key === 'modelId') {
-      return [...ids].sort((a, b) => {
-        const diff = a.localeCompare(b)
-        return diff !== 0 ? dir * diff : originalIndex.get(a)! - originalIndex.get(b)!
-      })
-    }
-    return [...ids].sort((a, b) => {
-      const va = manualPrice(sourceId, a)[key]
-      const vb = manualPrice(sourceId, b)[key]
-      if (va === undefined && vb === undefined) return originalIndex.get(a)! - originalIndex.get(b)!
-      if (va === undefined) return 1
-      if (vb === undefined) return -1
-      if (va === vb) return originalIndex.get(a)! - originalIndex.get(b)!
-      return dir * (va - vb)
-    })
-  }
-  /** 表头点击：切换该列排序（同列翻转方向） */
-  const handleSortClick = (sourceId: string, key: PricingSortKey) => setSort(sourceId, key)
-  const sortIndicator = (sourceId: string, key: PricingSortKey) => {
-    const cur = sorts[sourceId]
-    if (!cur || cur.key !== key) {
-      return <ArrowUpDown className="w-3 h-3 opacity-40" />
-    }
-    return cur.dir === 'asc' ? <ArrowUp className="w-3 h-3 text-primary" /> : <ArrowDown className="w-3 h-3 text-primary" />
-  }
-
-  // 手动「更新模型」：重新调用该厂商 /models 拉取最新模型列表并刷新本地厂商数据
-  const setProviders = useConfigStore((s) => s.setProviders)
-  const [refreshingModels, setRefreshingModels] = useState<Set<string>>(new Set())
-  const refreshModels = async (providerId: string) => {
-    setRefreshingModels((prev) => new Set(prev).add(providerId))
-    try {
-      await window.moaAPI.getModels(providerId)
-      const res = await window.moaAPI.getProviders()
-      if (res.success) setProviders(res.data as Provider[])
-    } catch {
-      /* 刷新失败保持现有列表即可 */
-    } finally {
-      setRefreshingModels((prev) => {
-        const next = new Set(prev)
-        next.delete(providerId)
-        return next
-      })
-    }
-  }
-
-  return (
-    <div className="space-y-5 max-w-[1200px]">
-      <p className="text-sm text-muted-foreground">
-        抓取官方定价页并用大模型提取定价，写入独立「官方探查价」层（支持峰谷/错峰时段价）。
-        费用优先级：手动覆盖 &gt; 官方探查 &gt; 内置默认。
-      </p>
-
-      <SettingRow label="探查模型" hint="用于解析定价页的大模型（建议选便宜快速的）。留空则回退聚合模型">
-        <select
-          value={probeCfg?.probeModelId ?? ''}
-          onChange={(e) =>
-            updateSetting('pricingProbe', { ...probeCfg, probeModelId: e.target.value || undefined })
-          }
-          className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground"
-        >
-          <option value="">回退聚合模型</option>
-          {modelOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </SettingRow>
-
-      <SettingRow label="自动刷新间隔" hint="时/分/秒全为 0 = 关闭。开启后按该间隔轮回探查，超期未更新的定价源自动重新探查">
-        {(() => {
-          const total = Math.max(0, Math.floor(probeCfg?.autoRefreshSeconds ?? 0))
-          const parts = [
-            { label: '时', value: Math.floor(total / 3600), factor: 3600 },
-            { label: '分', value: Math.floor(total / 60) % 60, factor: 60 },
-            { label: '秒', value: total % 60, factor: 1 }
-          ]
-          return (
-            <div className="flex items-stretch gap-2 w-full">
-              {parts.map(({ label, value, factor }) => (
-                <div key={label} className="flex-1 min-w-0 flex flex-col gap-1">
-                  <span className="text-center text-[10px] leading-none text-muted-foreground">{label}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={value}
-                    onChange={(e) =>
-                      updateSetting('pricingProbe', {
-                        ...probeCfg,
-                        autoRefreshSeconds: Math.max(0, total + ((Number(e.target.value) || 0) - value) * factor)
-                      })
-                    }
-                    className="w-full min-w-0 rounded-md border border-input bg-background px-1 py-1.5 text-center text-sm text-foreground"
-                  />
-                </div>
-              ))}
-            </div>
-          )
-        })()}
-      </SettingRow>
-
-      {messages.__global && <p className="text-sm text-destructive">{messages.__global}</p>}
-
-      {/* 探查进度提示（多源"全部探查"时显示在顶部；单源探查显示在对应卡片内） */}
-      {busy && progress && progress.total > 1 && (
-        <div className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
-          <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin text-primary" />
-          <span className="text-xs text-foreground whitespace-nowrap">
-            {progress.done
-              ? `${progress.sourceName} ${
-                  progress.ok
-                    ? progress.skipped
-                      ? `页面无变化（沿用 ${progress.entryCount} 条）`
-                      : `完成（${progress.entryCount} 条）`
-                    : `失败：${progress.error}`
-                }`
-              : `正在探查 ${progress.sourceName}（${progress.index}/${progress.total}）… ${
-                  progress.stage === 'fetching' ? '抓取页面' : '大模型解析'
-                }`}
-          </span>
-          <div className="flex-1 h-1 min-w-[60px] bg-border rounded overflow-hidden">
-            <div
-              className="h-full bg-primary transition-all"
-              style={{
-                width: `${Math.min(100, Math.max(4, (progress.index / progress.total) * 100))}%`
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-foreground">定价探查源</h3>
-        <button
-          onClick={() => runProbe('all')}
-          disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
-          全部探查
-        </button>
-      </div>
-
-      <div className="space-y-4">
-        {visibleSources.map((s) => {
-          const meta = sourceMeta(s.id)
-          // 额度列显示条件（源级）：≥1 条目含该值才加列（无数据源表结构不变，列宽不受影响）
-          const hasMcCol = meta.entries.some((e) => e.monthlyCredits !== undefined)
-          const hasUlCol = meta.entries.some(
-            (e) =>
-              !!e.usageLimits &&
-              (e.usageLimits.fiveHour !== undefined ||
-                e.usageLimits.weekly !== undefined ||
-                e.usageLimits.monthly !== undefined)
-          )
-          // 表头单位标注（源级）：取首个探查条目的货币/单位；缺省 $/M
-          const srcUnitLabel = `${meta.entries[0]?.currency === 'CNY' ? '¥' : '$'}/${unitAbbrev(meta.entries[0]?.unit)}`
-          // 源绑定的厂商（通道徽标由此推导；未绑定不标）
-          const boundProvider = providerForSource(s)
-          return (
-            <div key={s.id} className="rounded-lg border border-border p-4 space-y-3">
-              {/* 顶部：厂商名标题 + 结果提示 + 探查按钮 + 开关 + 删除 */}
-              <div className="flex items-center gap-3">
-                <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground" title={s.name}>
-                  {s.name}
-                  {boundProvider && (
-                    <span className={`ml-1 text-[10px] font-normal ${boundProvider.billing === 'plan' ? 'text-primary' : 'text-muted-foreground'}`}>
-                      （{boundProvider.billing === 'plan' ? 'Plan' : '按量'}）
-                    </span>
-                  )}
-                </h3>
-                {messages[s.id] && (
-                  <span
-                    className={`whitespace-nowrap text-xs ${
-                      messages[s.id].startsWith('失败') ? 'text-destructive' : 'text-primary'
-                    }`}
-                  >
-                    {messages[s.id]}
-                  </span>
-                )}
-                <button
-                  onClick={() => runProbe([s.id])}
-                  disabled={busy || !s.url || !providerForSource(s)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1 text-sm text-foreground hover:bg-accent/50 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-4 h-4 ${runningIds.has(s.id) ? 'animate-spin' : ''}`} />
-                  探查并更新
-                </button>
-                <button
-                  onClick={() => runProbe([s.id], true)}
-                  disabled={busy || !s.url || !providerForSource(s)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1 text-sm text-muted-foreground hover:text-foreground hover:bg-accent/50 disabled:opacity-50"
-                  title="忽略页面缓存，强制重新抓取并解析定价（稳定消耗 Token）"
-                >
-                  <Zap className="w-4 h-4" />
-                  强制探查
-                </button>
-                <ToggleSwitch checked={!!s.enabled} onChange={(v) => updateSource(s.id, { enabled: v })} />
-                {!isAutoSource(s.id) && (
-                  <button
-                    onClick={() => setSources(sources.filter((x) => x.id !== s.id))}
-                    className="text-muted-foreground hover:text-destructive"
-                    title="删除源"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {/* 单源探查进度（仅当只探查这一个源时显示在该卡片内） */}
-              {busy && progress && progress.total === 1 && progress.sourceId === s.id && (
-                <div className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-1.5">
-                  <RefreshCw className="w-3 h-3 shrink-0 animate-spin text-primary" />
-                  <span className="text-xs text-foreground whitespace-nowrap">
-                    {progress.done
-                      ? `${progress.sourceName} ${
-                          progress.ok
-                            ? progress.skipped
-                              ? `页面无变化（沿用 ${progress.entryCount} 条）`
-                              : `完成（${progress.entryCount} 条）`
-                            : `失败：${progress.error}`
-                        }`
-                      : `${progress.stage === 'fetching' ? '抓取页面' : '大模型解析'}…`}
-                  </span>
-                  <div className="flex-1 h-1 min-w-[40px] bg-border rounded overflow-hidden">
-                    <div className="h-full bg-primary transition-all" style={{ width: '100%' }} />
-                  </div>
-                </div>
-              )}
-
-              {/* 定价相关区域：仅绑定了已配置 API Key 厂商的来源显示 */}
-              {providerForSource(s) && (
-                <>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                    <span>
-                      上次探查：
-                      {meta.lastFetchedAt ? new Date(meta.lastFetchedAt).toLocaleString() : '从未'}
-                    </span>
-                    <span>{meta.entries.length} 条定价</span>
-                    {meta.entries[0]?.currency && (
-                      <span className={meta.entries[0].currency === 'CNY' ? 'text-primary' : ''}>
-                        官方页币种：{meta.entries[0].currency}
-                        {meta.entries[0].currency === 'CNY' ? '（已折算 USD）' : ''}
-                      </span>
-                    )}
-                  </div>
-
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <span>探查前更新模型 ID</span>
-                    <ToggleSwitch
-                      checked={s.fetchModelsBeforeProbe !== false}
-                      onChange={(v) => updateSource(s.id, { fetchModelsBeforeProbe: v })}
-                    />
-                    <span className="text-muted-foreground/70">
-                      探查时先调用 /models 获取/更新该厂商的模型名作为提取关键词
-                    </span>
-                  </label>
-
-                  {/* 套餐外模型定价补全（仅 Command Code）：计划页未列出的模型（如 premium）用全站 models 页补价 */}
-                  {providerForSource(s)?.baseUrl?.includes('api.commandcode.ai') && (
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>补全套餐外模型定价</span>
-                      <ToggleSwitch
-                        checked={s.fetchAllModelsPricing !== false}
-                        onChange={(v) => updateSource(s.id, { fetchAllModelsPricing: v })}
-                      />
-                      <span className="text-muted-foreground/70">
-                        额外抓全站模型页（commandcode.ai/models），为套餐计划页未列出的模型（Claude/GPT 等 premium）补充定价
-                      </span>
-                    </label>
-                  )}
-
-                  {/* 订阅套餐（仅 Command Code）：定位官方计划页抓「Usage limits / Monthly credits」 */}
-                  {providerForSource(s)?.baseUrl?.includes('api.commandcode.ai') && (
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>订阅套餐</span>
-                      <select
-                        value={s.ccPlanId ?? ''}
-                        onChange={(e) => updateSource(s.id, { ccPlanId: e.target.value || undefined })}
-                        className="rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground"
-                      >
-                        <option value="">自动检测（读云监控订阅）</option>
-                        <option value="individual-go">Go</option>
-                        <option value="individual-goat">Goat</option>
-                        <option value="individual-pro">Pro</option>
-                        <option value="individual-max">Max</option>
-                        <option value="individual-ultra">Ultra</option>
-                      </select>
-                      <span className="text-muted-foreground/70">
-                        探查时抓对应计划页的请求数限额与月度额度；云监控未识别订阅时请手动选择
-                      </span>
-                    </label>
-                  )}
-
-                  <label className="block">
-                    <span className="text-xs text-muted-foreground">官方定价页 URL</span>
-                    <input
-                      value={s.url}
-                      onChange={(e) => updateSource(s.id, { url: e.target.value })}
-                      className="mt-0.5 w-full rounded-md border border-input bg-background px-2 py-1 text-xs font-mono text-foreground"
-                      placeholder="https://..."
-                    />
-                  </label>
-
-                  {/* 定价：自动填入官方探查价，可直接编辑 */}
-                  <div className="border-t border-border pt-3 overflow-x-auto">
-                    <div className="flex items-center justify-between mb-2">
-                      <button
-                        onClick={() => toggleCollapsed(s.id)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-                        title={collapsed.has(s.id) ? '展开模型列表' : '收起模型列表'}
-                      >
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 transition-transform ${collapsed.has(s.id) ? '-rotate-90' : ''}`}
-                        />
-                        定价（自动填入官方探查价，可编辑）
-                      </button>
-                      <button
-                        onClick={() => providerForSource(s) && refreshModels(providerForSource(s)!.id)}
-                        disabled={!providerForSource(s) || refreshingModels.has(providerForSource(s)!.id)}
-                        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
-                        title="重新调用该厂商 /models 获取最新模型列表"
-                      >
-                        <RefreshCw
-                          className={`w-3 h-3 ${providerForSource(s) && refreshingModels.has(providerForSource(s)!.id) ? 'animate-spin' : ''}`}
-                        />
-                        更新模型
-                      </button>
-                    </div>
-
-                    {!collapsed.has(s.id) && (
-                      <table className="w-full text-sm min-w-[720px]">
-                      <thead>
-                        <tr className="border-b border-border">
-                          {SORT_COLUMNS.map((col) => {
-                            const isNum = col.key !== 'modelId'
-                            return (
-                              <th
-                                key={col.key}
-                                className={`py-1 text-muted-foreground font-medium ${isNum ? 'text-right px-1' : 'text-left px-2'}`}
-                              >
-                                <button
-                                  onClick={() => handleSortClick(s.id, col.key)}
-                                  className={`inline-flex items-center gap-0.5 hover:text-foreground transition-colors ${
-                                    sorts[s.id]?.key === col.key ? 'text-primary' : ''
-                                  }`}
-                                  title={`按${col.label}排序`}
-                                >
-                                  {col.label}
-                                  {sortIndicator(s.id, col.key)}
-                                </button>
-                                {isNum && (
-                                  <div className="text-[10px] leading-tight font-normal opacity-60">{srcUnitLabel}</div>
-                                )}
-                              </th>
-                            )
-                          })}
-                          {hasMcCol && (
-                            <th
-                              className="py-1 px-1 w-[56px] text-right text-muted-foreground font-medium"
-                              title="订阅计划页 Monthly credits：该模型的月度额度（只读）"
-                            >
-                              月额度
-                            </th>
-                          )}
-                          {hasUlCol && (
-                            <th
-                              className="py-1 px-1 text-right text-muted-foreground font-medium"
-                              title="官方估算请求数：5 小时 / 每周 / 每月（只读）"
-                            >
-                              Usage limits
-                            </th>
-                          )}
-                          <th className="py-1 px-1 w-6"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {sortModelIds(s.id, manualModelIds(s)).map((modelId) => {
-                          const pe = probedEntryFor(s.id, modelId)
-                          return (
-                            <PricingRow
-                              key={modelId}
-                              modelId={modelId}
-                              config={manualPrice(s.id, modelId)}
-                              onChange={(cfg) => setManualPrice(modelId, cfg)}
-                              onRemove={() => removeManualModel(modelId)}
-                              unitLabel={priceUnitLabel(s.id, modelId)}
-                              probedWindows={pe?.windows}
-                              probedTimezone={pe?.timezone}
-                              probedMonthlyCredits={pe?.monthlyCredits}
-                              probedUsageLimits={pe?.usageLimits}
-                              showMonthlyCredits={hasMcCol}
-                              showUsageLimits={hasUlCol}
-                              currency={settings.currency}
-                            />
-                          )
-                        })}
-                        {manualModelIds(s).length === 0 && (
-                          <tr>
-                            <td
-                              colSpan={6 + (hasMcCol ? 1 : 0) + (hasUlCol ? 1 : 0)}
-                              className="text-center py-3 text-muted-foreground text-xs"
-                            >
-                              暂无模型。点击「更新模型」从该厂商拉取模型列表后设置手动价格。
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                    )}
-                  </div>
-
-                </>
-              )}
-            </div>
-          )
-        })}
-
-        {visibleSources.length === 0 && (
-          <p className="text-xs text-muted-foreground">
-            暂无已配置 API Key 的定价源。请先在「厂商」中为对应来源配置 API Key 后显示。
-          </p>
-        )}
-      </div>
-    </div>
   )
 }

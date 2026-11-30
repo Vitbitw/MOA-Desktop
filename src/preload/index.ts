@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC, IPC_EVENT } from '../shared/ipc-channels'
 import type { GatewayRoundStartPayload, GatewaySubUpdatePayload, GatewayAggStartPayload, GatewayAggChunkPayload, GatewayRoundDonePayload } from '../shared/ipc-channels'
-import type { SubOutputUpdate, AggregationChunk, UsageSummary, UsageRange, UsageGroupBy, UsageToday, MonitorUsage, MonitorStatus, PricingProbeSource, PricingProbeState, ProbeProgressEvent, ToastData, GenerateExpertsRequest } from '../shared/types'
+import type { SubOutputUpdate, AggregationChunk, UsageSummary, UsageRange, UsageGroupBy, UsageToday, MonitorUsage, MonitorStatus, ToastData, GenerateExpertsRequest } from '../shared/types'
 
 contextBridge.exposeInMainWorld('moaAPI', {
   // Config / Providers
@@ -66,21 +66,7 @@ contextBridge.exposeInMainWorld('moaAPI', {
   monitorCollectorStatus: () => ipcRenderer.invoke(IPC.MONITOR_COLLECTOR_STATUS),
   monitorGetSnapshot: (accountId: string) => ipcRenderer.invoke(IPC.MONITOR_GET_SNAPSHOT, accountId),
 
-  // Pricing Probe
-  probePricing: (sources: PricingProbeSource[], force?: boolean) => ipcRenderer.invoke(IPC.PRICING_PROBE_RUN, sources, force),
-  getProbeStatus: () => ipcRenderer.invoke(IPC.PRICING_PROBE_STATUS),
-  onProbeProgress: (callback: (data: ProbeProgressEvent) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: ProbeProgressEvent) => callback(data)
-    ipcRenderer.on(IPC_EVENT.PRICING_PROBE_PROGRESS, handler)
-    return () => ipcRenderer.removeListener(IPC_EVENT.PRICING_PROBE_PROGRESS, handler)
-  },
-  onProbeState: (callback: (data: PricingProbeState) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: PricingProbeState) => callback(data)
-    ipcRenderer.on(IPC_EVENT.PRICING_PROBE_STATE, handler)
-    return () => ipcRenderer.removeListener(IPC_EVENT.PRICING_PROBE_STATE, handler)
-  },
-
-  // 厂商模型列表变更（/models 拉取后主进程广播；探查与手动刷新共用）
+  // 厂商模型列表变更（/models 拉取后主进程广播；手动刷新共用）
   onProvidersChanged: (callback: (data: { providerId: string }) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, data: { providerId: string }) => callback(data)
     ipcRenderer.on(IPC_EVENT.CONFIG_PROVIDERS_CHANGED, handler)

@@ -14,9 +14,10 @@
 // 加载方式：esbuild bundle 三个被测模块（独立构建）：
 //   - expertTeamGenerator.ts：stub electron / appSettings / providerManager / moaConfig / fetchProxy / streamChat
 //     / commandCode / snapshotStore 八个外部模块
-//     （'../pricing/probe' 不 stub，用真实现——被测解析逻辑依赖其 extractJsonObject / extractJsonArray；
-//      commandCode / snapshotStore 单独 stub：probe.ts 的 resolveProbeUrl 只用前者的 CC_PLAN_PAGE_SLUG 常量、
-//      后者的 getUsageSnapshot，整模块入 bundle 会拖进 electron session / key-store / database 等未 stub 依赖）；
+//     （'./llmJson' 不 stub，用真实现——被测解析逻辑依赖其 extractJsonObject / extractJsonArray，
+//      它是同目录零依赖内部模块（原 pricing/probe.ts 搬出）；
+//      commandCode / snapshotStore 单独 stub：整模块入 bundle 会拖进 electron session / key-store /
+//      database 等未 stub 依赖）；
 //   - expertTeam.ts（渲染端）：零 stub（仅 type import），直接 bundle；
 //   - modelKey.ts（共享）：无依赖，直接 bundle（splitModelKey 直测）。
 //   stub 与用例经 globalThis.__expertTeamTest 通信（bundle 与测试同进程）。

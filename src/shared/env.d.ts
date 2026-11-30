@@ -1,4 +1,4 @@
-import type { SubOutputUpdate, AggregationChunk, UsageSummary, UsageRange, UsageGroupBy, UsageToday, MonitorUsage, MonitorStatus, MonitorErrorCode, CumulativeModelUsage, PricingProbeResultItem, PricingProbeSource, PricingProbeState, ProbeProgressEvent, ExpertGenResult, GenerateExpertsRequest, ToastData, ProviderUpdatePatch, ProviderAccountPatch, ProviderAccountInput } from './types'
+import type { SubOutputUpdate, AggregationChunk, UsageSummary, UsageRange, UsageGroupBy, UsageToday, MonitorUsage, MonitorStatus, MonitorErrorCode, CumulativeModelUsage, ExpertGenResult, GenerateExpertsRequest, ToastData, ProviderUpdatePatch, ProviderAccountPatch, ProviderAccountInput } from './types'
 import type { GatewayRoundStartPayload, GatewaySubUpdatePayload, GatewayAggStartPayload, GatewayAggChunkPayload, GatewayRoundDonePayload } from './ipc-channels'
 
 interface MoaAPI {
@@ -13,11 +13,11 @@ interface MoaAPI {
   updateProviderKey: (accountId: string, apiKey: string) => Promise<{ success: boolean; error?: string }>
   /** v5：新增厂商账号（同来源可无限添加；新账号不自动成为当前账号） */
   addProviderAccount: (providerId: string, input: ProviderAccountInput) => Promise<{ success: boolean; data?: unknown; error?: string }>
-  /** 编辑账号（备注名 / 通道 / Plan 三件套；plan 传 null 清空订阅费） */
+  /** 编辑账号（备注名 / 通道；plan 传 null 清空订阅费） */
   updateProviderAccount: (accountId: string, patch: ProviderAccountPatch) => Promise<{ success: boolean; error?: string }>
   /** 删除账号（来源至少保留一个；删当前账号自动接任下一个） */
   removeProviderAccount: (accountId: string) => Promise<{ success: boolean; error?: string }>
-  /** 切换当前账号：此后该来源的调用与成本记账都用它 */
+  /** 切换当前账号：此后该来源的调用都用它 */
   setActiveProviderAccount: (providerId: string, accountId: string) => Promise<{ success: boolean; error?: string }>
 
   // Conversations
@@ -78,15 +78,6 @@ interface MoaAPI {
   }>
   /** 上次会话持久化的用量快照（应用重启后先渲染它，再按统一自动刷新间隔决定是否刷新）；无快照时 data 为 null */
   monitorGetSnapshot: (accountId: string) => Promise<{ success: boolean; data?: MonitorUsage | null; error?: string }>
-
-  // Pricing Probe
-  probePricing: (sources: PricingProbeSource[], force?: boolean) =>
-    Promise<{ success: boolean; data?: { results: PricingProbeResultItem[] }; error?: string }>
-  /** 当前探查运行状态（挂载时同步，覆盖订阅注册前已开始的后台自动刷新） */
-  getProbeStatus: () => Promise<{ success: boolean; data?: PricingProbeState; error?: string }>
-  onProbeProgress: (callback: (data: ProbeProgressEvent) => void) => () => void
-  /** 探查运行状态变更（开始/结束；手动与后台自动刷新共用） */
-  onProbeState: (callback: (data: PricingProbeState) => void) => () => void
 
   /** 厂商模型列表变更（/models 拉取后主进程广播）→ 重拉 providers 同步 UI */
   onProvidersChanged: (callback: (data: { providerId: string }) => void) => () => void

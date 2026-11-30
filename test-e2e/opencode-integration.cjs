@@ -177,8 +177,8 @@ async function main() {
     ok(loginSeg.includes("source.type === 'opencode'"), 'MONITOR_LOGIN 含 opencode 分支')
     ok(loginSeg.includes('无登录窗'), 'opencode 登录分支返回「无登录窗」明确错误（不开 Command Code 登录窗）')
 
-    // REFRESH 段（MONITOR_REFRESH → PRICING_PROBE_RUN）
-    const refreshSeg = idxSrc.slice(idxSrc.indexOf('IPC.MONITOR_REFRESH'), idxSrc.indexOf('IPC.PRICING_PROBE_RUN'))
+    // REFRESH 段（MONITOR_REFRESH → app.whenReady；REFRESH 是最后一个 handler）
+    const refreshSeg = idxSrc.slice(idxSrc.indexOf('IPC.MONITOR_REFRESH'), idxSrc.indexOf('app.whenReady().then'))
     ok(refreshSeg.includes('refreshOpenCodeUsage('), 'REFRESH 挂接 refreshOpenCodeUsage')
     const occupyLines = refreshSeg.split('\n').filter((l) => l.includes('markUsageCollected('))
     ok(occupyLines.length === 1, 'markUsageCollected 占位仅一处', occupyLines)

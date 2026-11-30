@@ -149,7 +149,6 @@ function mergeSettings(raw: Record<string, unknown>): AppSettings {
   merged.network = { ...DEFAULT_SETTINGS.network, ...asObject(raw.network) }
   merged.display = { ...DEFAULT_SETTINGS.display, ...asObject(raw.display) }
   merged.monitoring = { ...DEFAULT_SETTINGS.monitoring, ...asObject(raw.monitoring) }
-  merged.pricingProbe = { ...DEFAULT_SETTINGS.pricingProbe, ...asObject(raw.pricingProbe) }
   if (!Array.isArray(merged.monitoring.sources)) {
     merged.monitoring.sources = DEFAULT_SETTINGS.monitoring.sources
   }
@@ -160,15 +159,6 @@ function mergeSettings(raw: Record<string, unknown>): AppSettings {
     merged.monitoring.sources,
     Array.isArray(merged.monitoring.accounts) ? merged.monitoring.accounts : []
   )
-  if (!Array.isArray(merged.pricingProbe.sources)) {
-    merged.pricingProbe.sources = DEFAULT_SETTINGS.pricingProbe.sources
-  }
-  if (!Array.isArray(merged.probedPricing)) {
-    merged.probedPricing = DEFAULT_SETTINGS.probedPricing
-  }
-  if (merged.pricingProbeCache !== undefined && typeof merged.pricingProbeCache !== 'object') {
-    merged.pricingProbeCache = undefined
-  }
   return merged
 }
 

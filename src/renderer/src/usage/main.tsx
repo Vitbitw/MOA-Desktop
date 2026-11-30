@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import './usage.css'
-import { formatCost, formatTokens } from '../lib/usageFormat'
+import { formatTokens } from '../lib/usageFormat'
 import type { UsageToday } from '../../../shared/types'
 
 // ── 桌面用量悬浮窗（极简数字徽章）──
-// 两行显示：今日 ↑/↓/$、总计 ↑/↓/$；running 时左上角显示蓝色脉冲点；
+// 两行显示：今日 ↑/↓、总计 ↑/↓；running 时左上角显示蓝色脉冲点；
 // 整窗可拖动（-webkit-app-region: drag）；右键菜单由主进程提供。
 // 数据策略：主进程广播 USAGE_UPDATED（无参信号）后自行重新拉取数据。
 
@@ -16,7 +16,6 @@ interface OverlayState {
 
 function UsageOverlay() {
   const [state, setState] = useState<OverlayState>({ today: null, total: null })
-  const [currency, setCurrency] = useState<'USD' | 'CNY'>('USD')
 
   const refresh = () => {
     window.moaAPI.getUsageToday().then((res) => {
@@ -28,25 +27,18 @@ function UsageOverlay() {
         const t = res.data.totals
         setState((s) => ({
           ...s,
-          total: { prompt: t.prompt, completion: t.completion, cost: t.cost, running: false }
+          total: { prompt: t.prompt, completion: t.completion, running: false }
         }))
       }
     })
   }
 
   useEffect(() => {
-    // 读取货币设置（CNY ×7.2 显示 ¥）
-    window.moaAPI.getSettings().then((res) => {
-      const s = res.data as { currency?: 'USD' | 'CNY' } | null
-      if (s?.currency) setCurrency(s.currency)
-    })
     refresh()
     const unsub = window.moaAPI.onUsageUpdated(refresh)
     return unsub
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  const fmtCost = (c: number | undefined) => formatCost(c ?? 0, currency)
 
   return (
     <div
@@ -64,18 +56,12 @@ function UsageOverlay() {
         <span className="tabular-nums">↑{state.today ? formatTokens(state.today.prompt) : '—'}</span>
         <span className="tabular-nums">↓{state.today ? formatTokens(state.today.completion) : '—'}</span>
       </div>
-      <div className="text-right tabular-nums text-white/70">
-        {state.today ? fmtCost(state.today.cost) : (currency === 'CNY' ? '¥—' : '$—')}
-      </div>
 
       {/* 总计 */}
       <div className="mt-1 flex items-baseline gap-[2px] whitespace-nowrap">
         <span className="text-white/60">总计</span>
         <span className="tabular-nums">↑{state.total ? formatTokens(state.total.prompt) : '—'}</span>
         <span className="tabular-nums">↓{state.total ? formatTokens(state.total.completion) : '—'}</span>
-      </div>
-      <div className="text-right tabular-nums text-white/70">
-        {state.total ? fmtCost(state.total.cost) : (currency === 'CNY' ? '¥—' : '$—')}
       </div>
     </div>
   )
