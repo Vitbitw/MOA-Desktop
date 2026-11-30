@@ -14,7 +14,7 @@
 // POST 端点须带 `?api-platform_ph=<cookie 值去引号>`（平台网关要求，详见 mimoPost）。
 // 注意：MiMo 无 API Key 通道，余额/套餐查询全部基于登录 Cookie（约 24h 有效期，过期需重新登录）。
 // 金额口径：MiMo 接口按账户币种返回（国内默认 CNY），主进程统一归一为 USD，
-// 展示层沿用 formatCost(…, settings.currency)（CNY 展示 ×7.2，与全应用一致）。
+// 成本字段已随「成本核算」移除（2026-11-30）：服务端金额（consumedAmount）不再解析。
 
 import { BrowserWindow, session } from 'electron'
 import { fetchProxy } from '../local/fetchProxy'
@@ -32,8 +32,6 @@ const API_BASE = 'https://platform.xiaomimimo.com/api/v1'
 const LOGIN_URL = 'https://platform.xiaomimimo.com'
 const LOGIN_PARTITION = 'persist:mimo'
 const REQUEST_TIMEOUT_MS = 15_000
-/** CNY → USD 折算率（与 provider_accounts.plan_currency、formatCost 展示换算同一口径） */
-const CNY_TO_USD = 7.2
 /** 诊断开关（MOA_MONITOR_DEBUG=1）：输出刷新状态，排查用量数据异常时开启 */
 const DEBUG = process.env.MOA_MONITOR_DEBUG === '1'
 
@@ -403,8 +401,6 @@ interface MimoDetailRow {
   tokensIn: number
   tokensOut: number
   tokensTotal: number
-  /** 成本（账户币种原值，聚合后再归一 USD）；仅按量通道提供，套餐通道行为 undefined */
-  costNative?: number
 }
 
 const ROW_ARRAY_KEYS = ['list', 'rows', 'records', 'items', 'details', 'detailList', 'usages', 'data', 'recordsList']
@@ -436,9 +432,8 @@ function dateKeyToTs(key: string): number | undefined {
   return undefined
 }
 
-/** 解析明细单行（两接口列名同族：date/model/totalToken/inputHitToken/inputMissToken/outputToken/requestCount；
- *  withAmount=true（/usage/detail/list）额外读 consumedAmount 金额，套餐通道（token-plan/list）无金额字段） */
-function parseDetailRow(raw: unknown, withAmount: boolean): MimoDetailRow | undefined {
+/** 解析明细单行（两接口列名同族：date/model/totalToken/inputHitToken/inputMissToken/outputToken/requestCount） */
+function parseDetailRow(raw: unknown): MimoDetailRow | undefined {
   if (!isObj(raw)) return undefined
   const dateRaw = raw.date ?? raw.day ?? raw.statDate ?? raw.reportDate
   const dateKey = typeof dateRaw === 'string' && dateRaw.trim() !== '' ? dateRaw.trim() : typeof dateRaw === 'number' && Number.isFinite(dateRaw) ? String(dateRaw) : 'unknown'
@@ -449,7 +444,6 @@ function parseDetailRow(raw: unknown, withAmount: boolean): MimoDetailRow | unde
   const tokensOut = toNum(raw.tokensOut ?? raw.tokens_out ?? raw.outputToken ?? raw.output_token)
   const tokensTotal = toNum(raw.totalToken ?? raw.total_token ?? raw.tokensTotal ?? raw.tokens_total) ?? (tokensIn !== undefined || tokensOut !== undefined ? (tokensIn ?? 0) + (tokensOut ?? 0) : undefined)
   const requests = toNum(raw.requestCount ?? raw.request_count ?? raw.requests ?? raw.count) ?? 1
-  const costNative = withAmount ? (toNum(raw.consumedAmount ?? raw.consumed_amount ?? raw.consumptionAmount ?? raw.amount ?? raw.cost) ?? 0) : undefined
 
   const modelRaw = raw.model ?? raw.modelName ?? raw.model_name
   const model = typeof modelRaw === 'string' ? modelRaw.trim() : ''
@@ -461,7 +455,6 @@ function parseDetailRow(raw: unknown, withAmount: boolean): MimoDetailRow | unde
     tokensIn !== undefined ||
     tokensOut !== undefined ||
     tokensTotal !== undefined ||
-    (costNative !== undefined && costNative > 0) ||
     raw.requestCount !== undefined ||
     raw.request_count !== undefined
   if (!hasSignal) return undefined
@@ -474,39 +467,36 @@ function parseDetailRow(raw: unknown, withAmount: boolean): MimoDetailRow | unde
     requests: Math.max(0, requests),
     tokensIn: Math.max(0, tokensIn ?? 0),
     tokensOut: Math.max(0, tokensOut ?? 0),
-    tokensTotal: Math.max(0, tokensTotal ?? 0),
-    ...(costNative !== undefined ? { costNative: Math.max(0, costNative) } : {})
+    tokensTotal: Math.max(0, tokensTotal ?? 0)
   }
 }
 
-/** 解析按量明细响应（/usage/detail/list）：返回行数组 + 账户币种（响应内 currency 优先，其次余额接口，兜底 CNY） */
-function parseUsageDetailList(body: unknown, balance?: MimoBalance): { rows: MimoDetailRow[]; currency: string } | null {
+/** 解析按量明细响应（/usage/detail/list）：返回行数组 */
+function parseUsageDetailList(body: unknown, balance?: MimoBalance): MimoDetailRow[] | null {
   const arr = extractRowArray(body)
   if (!arr) return null
   const rows: MimoDetailRow[] = []
   for (const raw of arr) {
-    const r = parseDetailRow(raw, true)
+    const r = parseDetailRow(raw)
     if (r) rows.push(r)
   }
   const root = unwrapData(body)
-  const currencyRaw = isObj(root) ? pickStr([root, ...(isObj(root.data) ? [root.data] : [])], ['currency', 'currencyCode', 'currency_code']) : undefined
-  const currency = currencyRaw === 'USD' || currencyRaw === 'CNY' ? currencyRaw : balance?.currency === 'USD' ? 'USD' : 'CNY'
-  return { rows, currency }
+  return rows
 }
 
-/** 解析套餐通道明细响应（POST /usage/token-plan/list；行无金额字段，costNative 恒缺省） */
+/** 解析套餐通道明细响应（POST /usage/token-plan/list） */
 function parseTokenPlanList(body: unknown): MimoDetailRow[] | null {
   const arr = extractRowArray(body)
   if (!arr) return null
   const rows: MimoDetailRow[] = []
   for (const raw of arr) {
-    const r = parseDetailRow(raw, false)
+    const r = parseDetailRow(raw)
     if (r) rows.push(r)
   }
   return rows
 }
 
-/** 合并按量与套餐两通道明细：同 (日期, 模型) 相加；成本只由按量行贡献（纯套餐行 costNative 缺省） */
+/** 合并按量与套餐两通道明细：同 (日期, 模型) 相加 */
 function mergeDetailRows(amountRows: MimoDetailRow[], planRows: MimoDetailRow[]): MimoDetailRow[] {
   const byKey = new Map<string, MimoDetailRow>()
   const merge = (r: MimoDetailRow): void => {
@@ -520,37 +510,26 @@ function mergeDetailRows(amountRows: MimoDetailRow[], planRows: MimoDetailRow[])
     cur.tokensIn += r.tokensIn
     cur.tokensOut += r.tokensOut
     cur.tokensTotal += r.tokensTotal
-    if (r.costNative !== undefined) cur.costNative = (cur.costNative ?? 0) + r.costNative
   }
   for (const r of amountRows) merge(r)
   for (const r of planRows) merge(r)
   return [...byKey.values()]
 }
 
-/** 币种归一：CNY → USD（展示层再按 settings.currency 换算回去，链路与全应用一致） */
-function toUsd(native: number, currency: string): number {
-  return currency === 'USD' ? native : native / CNY_TO_USD
-}
-
-/** 明细行聚合 → 模型明细行（成本归一 USD 且仅含按量金额；按成本降序、tokensTotal 次之） */
+/** 明细行聚合 → 模型明细行（按 tokensTotal 降序） */
 function aggregateDetailRows(
-  rows: MimoDetailRow[],
-  currency: string
+  rows: MimoDetailRow[]
 ): NonNullable<MimoUsage['monthlyModels']> {
   const byModel = new Map<
     string,
-    { requests: number; costNative: number; hasCost: boolean; tokensIn: number; tokensOut: number; tokensTotal: number }
+    { requests: number; tokensIn: number; tokensOut: number; tokensTotal: number }
   >()
   let minTs: number | undefined
   let maxTs: number | undefined
   for (const r of rows) {
     const key = r.model || '其他'
-    const cur = byModel.get(key) ?? { requests: 0, costNative: 0, hasCost: false, tokensIn: 0, tokensOut: 0, tokensTotal: 0 }
+    const cur = byModel.get(key) ?? { requests: 0, tokensIn: 0, tokensOut: 0, tokensTotal: 0 }
     cur.requests += r.requests
-    if (r.costNative !== undefined) {
-      cur.costNative += r.costNative
-      cur.hasCost = true
-    }
     cur.tokensIn += r.tokensIn
     cur.tokensOut += r.tokensOut
     cur.tokensTotal += r.tokensTotal
@@ -564,35 +543,27 @@ function aggregateDetailRows(
     .map(([model, v]) => ({
       model,
       requests: v.requests,
-      ...(v.hasCost ? { cost: toUsd(v.costNative, currency) } : {}),
       tokensIn: v.tokensIn,
       tokensOut: v.tokensOut,
       tokensTotal: v.tokensTotal
     }))
-    .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.tokensTotal - a.tokensTotal)
+    .sort((a, b) => b.tokensTotal - a.tokensTotal)
   return {
     rows: modelRows,
     ...(minTs !== undefined && maxTs !== undefined ? { window: { fromTs: minTs, toTs: maxTs } } : {})
   }
 }
 
-/** 明细行 → 汇总（成本 = 按量计费金额；MiMo 两接口均无成功率数据，不产出该字段） */
-function aggregateSummary(rows: MimoDetailRow[], currency: string): NonNullable<MimoUsage['summary']> {
+/** 明细行 → 汇总（MiMo 两接口均无成功率数据，不产出该字段） */
+function aggregateSummary(rows: MimoDetailRow[]): NonNullable<MimoUsage['summary']> {
   let totalCount = 0
-  let costNative = 0
   let totalTokens = 0
-  let hasCost = false
   for (const r of rows) {
     totalCount += r.requests
     totalTokens += r.tokensTotal
-    if (r.costNative !== undefined) {
-      costNative += r.costNative
-      hasCost = true
-    }
   }
   return {
     totalCount,
-    ...(hasCost ? { totalCost: toUsd(costNative, currency) } : {}),
     totalTokens,
     periodBasis: 'current-month'
   }
@@ -671,12 +642,10 @@ export async function refreshMimoUsage(accountId: string): Promise<MimoRefreshRe
   if (amount || planRows) {
     data.sourcesAvailable.detailList = true
     data.sourcesAvailable.summary = true
-    const merged = mergeDetailRows(amount?.rows ?? [], planRows ?? [])
-    // 币种：按量响应内 currency 优先（套餐通道无币种字段）；纯套餐账号兜底余额币种
-    const currency = amount?.currency ?? (data.balance?.currency === 'USD' ? 'USD' : 'CNY')
-    data.monthlyModels = aggregateDetailRows(merged, currency)
+    const merged = mergeDetailRows(amount ?? [], planRows ?? [])
+    data.monthlyModels = aggregateDetailRows(merged)
     // 汇总与明细同源同区间（当前自然月）：口径一致，合计应相等
-    data.summary = aggregateSummary(merged, currency)
+    data.summary = aggregateSummary(merged)
 
     if (merged.length > 0) {
       try {
@@ -687,7 +656,6 @@ export async function refreshMimoUsage(accountId: string): Promise<MimoRefreshRe
           tokensIn: r.tokensIn,
           tokensOut: r.tokensOut,
           tokensTotal: r.tokensTotal,
-          cost: toUsd(r.costNative ?? 0, currency),
           requests: r.requests
         }))
         persisted = persistUsageRecords(accountId, records)

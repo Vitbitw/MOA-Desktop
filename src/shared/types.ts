@@ -21,7 +21,7 @@ export interface ProviderAccount {
   providerId: string
   /** 账号备注名（如「工作号」）；空串时 UI 按计费通道显示 */
   label: string
-  /** 该账号的计费通道：'usage' = 按量 | 'plan' = 订阅/Token 包（成本按期内消费比值摊销） */
+  /** 该账号的计费通道：'usage' = 按量 | 'plan' = 订阅/Token 包 */
   billing: 'usage' | 'plan'
   /** Plan 通道每期（月）实际消费（手填）；未配置时省略 → 消费端回退单价链估算 */
   plan?: { amount: number; currency: 'USD' | 'CNY'; anchorTs?: number }
@@ -43,7 +43,7 @@ export interface Provider {
   /** 当前账号 id（accounts 中 active=true 的那条；数据异常时为第一条） */
   activeAccountId: string
   /**
-   * 以下三项均为**当前账号的投影**（调用链 / 成本记账只认这三项，不关心账号层数）：
+   * 以下三项均为**当前账号的投影**（调用链只认这三项，不关心账号层数）：
    * 计费通道：'usage' = 按量 | 'plan' = 订阅/Token 包
    */
   billing: 'usage' | 'plan'
@@ -364,7 +364,6 @@ export interface CommandCodeUsage {
   }
   summary?: {
     totalCount: number
-    totalCost: number
     totalTokens: number
     successRate: number
     /**
@@ -381,7 +380,6 @@ export interface CommandCodeUsage {
   models?: Array<{
     model: string
     requests: number
-    cost: number
     tokensIn: number
     tokensOut: number
     tokensTotal: number
@@ -391,12 +389,9 @@ export interface CommandCodeUsage {
     rows: Array<{
       model: string
       requests: number
-      cost: number
       tokensIn: number
       tokensOut: number
       tokensTotal: number
-      cacheCost: number
-      cacheSavings: number
     }>
     /** 服务端返回的时间桶个数（说明聚合粒度覆盖了多少桶） */
     buckets: number
@@ -449,8 +444,6 @@ export interface OpenCodeUsage {
   models?: Array<{
     model: string
     requests: number
-    /** 等价成本（USD；cost_micro_cents / 1e8，按量价格折算，非 Go 订阅实际扣费） */
-    cost: number
     tokensIn: number
     tokensOut: number
     cacheReadTokens: number
@@ -498,7 +491,6 @@ export interface CumulativeModelUsage {
   models: Array<{
     model: string
     requests: number
-    cost: number
     tokensIn: number
     tokensOut: number
     tokensTotal: number
@@ -588,8 +580,6 @@ export interface MimoUsage {
   windows?: { monthly?: UsageWindowInfo }
   summary?: {
     totalCount: number
-    /** 总成本（USD 归一）= 按量计费金额；区间内无按量行（纯套餐）时省略（UI 显示 —） */
-    totalCost?: number
     totalTokens: number
     /** 统计区间（如 'current-month' = 当前自然月，与模型明细同源同区间） */
     periodBasis?: string
@@ -599,8 +589,6 @@ export interface MimoUsage {
     rows: Array<{
       model: string
       requests: number
-      /** 成本（USD 归一）；仅含按量计费金额，该模型无按量行时省略（UI 显示 —） */
-      cost?: number
       tokensIn: number
       tokensOut: number
       tokensTotal: number
@@ -638,15 +626,12 @@ export interface DeepSeekModelUsage {
   totalTokens: number
   /** 请求次数（REQUEST） */
   requests: number
-  /** 花费（cost 接口对应金额） */
-  cost: number
 }
 
 /** DeepSeek 每日用量（近 7 日趋势） */
 export interface DeepSeekDailyUsage {
   date: string
   tokens: number
-  cost: number
 }
 
 /** DeepSeek 用量归一化数据。区块可选：对应端点失败时 absent（见 sourcesAvailable） */
@@ -656,9 +641,7 @@ export interface DeepSeekUsage {
   balance?: DeepSeekBalance
   currency?: string
   todayTokens?: number
-  todayCost?: number
   monthTokens?: number
-  monthCost?: number
   models?: DeepSeekModelUsage[]
   daily?: DeepSeekDailyUsage[]
 }

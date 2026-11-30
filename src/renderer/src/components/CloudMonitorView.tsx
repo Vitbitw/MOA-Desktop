@@ -718,7 +718,6 @@ function CommandCodePanel({ source, account }: { source: RemoteUsageSource; acco
   const shownModels = effectiveDetailMode === 'monthly' ? monthlyRows : cumulativeModels
   const monthlyWindow = usage?.monthlyModels?.window
   // 缓存节省列：仅当当前口径的行里真有该数据（目前只有服务端聚合口径提供）
-  const showCacheSavings = shownModels.some((m) => Number((m as { cacheSavings?: number }).cacheSavings) > 0)
   const monthlySpan =
     monthlyWindow?.fromTs !== undefined && monthlyWindow?.toTs !== undefined
       ? fmtSpan(monthlyWindow.fromTs * 1000, monthlyWindow.toTs * 1000)
@@ -977,9 +976,8 @@ function CommandCodePanel({ source, account }: { source: RemoteUsageSource; acco
                 {summaryBasisLabel} · 与模型明细口径不同
               </span>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
               <StatCard label="总请求数" value={summary ? fmtNum(summary.totalCount) : '—'} />
-              <StatCard label="总成本" value={summary ? formatCost(summary.totalCost, currency) : '—'} />
               <StatCard label="总 Tokens" value={summary ? fmtNum(summary.totalTokens) : '—'} />
               <StatCard label="成功率" value={summary ? `${summary.successRate > 1 ? summary.successRate : summary.successRate * 100}%` : '—'} />
             </div>
@@ -1035,7 +1033,7 @@ function CommandCodePanel({ source, account }: { source: RemoteUsageSource; acco
                 </span>
                 <span
                   className="cursor-help"
-                  title="来自 /internal/usage/charts（服务端预聚合，字段含缓存成本/节省、按月额度消耗拆分）"
+                  title="来自 /internal/usage/charts（服务端预聚合）"
                 >
                   · 口径说明
                 </span>
@@ -1085,21 +1083,12 @@ function CommandCodePanel({ source, account }: { source: RemoteUsageSource; acco
                     <th className="text-right px-4 py-2 font-medium">↑ 输入</th>
                     <th className="text-right px-4 py-2 font-medium">↓ 输出</th>
                     <th className="text-right px-4 py-2 font-medium">总 Tokens</th>
-                    {showCacheSavings && (
-                      <th
-                        className="text-right px-4 py-2 font-medium"
-                        title="缓存命中省下的费用（服务端聚合口径提供；= 未命中时的名义成本 − 实际成本）"
-                      >
-                        缓存节省
-                      </th>
-                    )}
-                    <th className="text-right px-4 py-2 font-medium">成本</th>
                   </tr>
                 </thead>
                 <tbody>
                   {shownModels.length === 0 ? (
                     <tr>
-                      <td colSpan={showCacheSavings ? 7 : 6} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                      <td colSpan={5} className="px-4 py-12 text-center text-sm text-muted-foreground">
                         {effectiveDetailMode === 'monthly'
                           ? '暂无服务端聚合数据（charts 端点未返回数据）'
                           : '暂无本地累计数据（自动刷新或手动刷新后会逐条累积）'}
@@ -1113,15 +1102,6 @@ function CommandCodePanel({ source, account }: { source: RemoteUsageSource; acco
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.tokensIn)}</td>
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.tokensOut)}</td>
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.tokensTotal)}</td>
-                        {showCacheSavings && (
-                          <td className="px-4 py-2 text-right tabular-nums text-green-600">
-                            {(() => {
-                              const v = Number((m as { cacheSavings?: number }).cacheSavings)
-                              return v > 0 ? formatCost(v, currency) : '—'
-                            })()}
-                          </td>
-                        )}
-                        <td className="px-4 py-2 text-right tabular-nums">{formatCost(m.cost, currency)}</td>
                       </tr>
                     ))
                   )}
@@ -1394,7 +1374,6 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
   const shownModels: Array<{
     model: string
     requests: number
-    cost: number
     tokensIn: number
     tokensOut: number
     tokensTotal: number
@@ -1410,10 +1389,9 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
             tokensIn: acc.tokensIn + m.tokensIn,
             tokensOut: acc.tokensOut + m.tokensOut,
             cacheReadTokens: acc.cacheReadTokens + (m.cacheReadTokens ?? 0),
-            tokensTotal: acc.tokensTotal + m.tokensTotal,
-            cost: acc.cost + m.cost
+            tokensTotal: acc.tokensTotal + m.tokensTotal
           }),
-          { requests: 0, tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, tokensTotal: 0, cost: 0 }
+          { requests: 0, tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, tokensTotal: 0 }
         )
       : null
   const cumulativeSinceLabel = cumulative?.sinceTs !== undefined ? fmtSpan(cumulative.sinceTs, cumulative.sinceTs) : null
@@ -1615,7 +1593,7 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
                   [
                     'detail',
                     '服务端聚合',
-                    '服务端按「天 × 模型」聚合的最近 30 个 UTC 日明细；数据源 /console/api/v2/usage/export（成本为按量价格折算的等价成本，仅供参考）'
+                    '服务端按「天 × 模型」聚合的最近 30 个 UTC 日明细；数据源 /console/api/v2/usage/export'
                   ],
                   [
                     'cumulative',
@@ -1652,7 +1630,7 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
               {usage.modelsCoverage && <span>· 覆盖 {usage.modelsCoverage.days} 天</span>}
               <span
                 className="cursor-help"
-                title="明细来自 /console/api/v2/usage/export（scope=organization，range=30d）；成本为按量价格折算的等价成本（cost_micro_cents ÷ 1e8）——Go 订阅按月额度计费，实际不按此扣费，仅供参考"
+                title="明细来自 /console/api/v2/usage/export（scope=organization，range=30d）"
               >
                 · 口径说明
               </span>
@@ -1683,7 +1661,7 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
                   {collector?.lastError && <span className="text-yellow-600">· 最近一次采集失败（{collector.lastError}）</span>}
                   <span
                     className="cursor-help"
-                    title="本地累计由每次采集到的「日期 × 模型」行按自然键 upsert 累积（数值变化覆盖、恒等不计）；采集未运行期间的用量会漏采，故仅代表“已观测到的用量”；成本为等价成本（参考折算）"
+                    title="本地累计由每次采集到的「日期 × 模型」行按自然键 upsert 累积（数值变化覆盖、恒等不计）；采集未运行期间的用量会漏采，故仅代表“已观测到的用量”"
                   >
                     · 口径说明
                   </span>
@@ -1718,18 +1696,12 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
                   >
                     总 Tokens
                   </th>
-                  <th
-                    className="text-right px-4 py-2 font-medium"
-                    title="等价成本 = 服务端按量价格折算（cost_micro_cents ÷ 1e8）；Go 订阅按月额度计费，实际不按此扣费，仅供参考"
-                  >
-                    成本
-                  </th>
                 </tr>
               </thead>
               <tbody>
                 {shownModels.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                    <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground">
                       {effectiveDetailMode === 'detail'
                         ? '暂无明细（export 未返回数据）'
                         : '暂无本地累计数据（自动刷新或手动刷新后会逐步累积）'}
@@ -1746,7 +1718,6 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
                         {m.cacheReadTokens !== undefined ? fmtNum(m.cacheReadTokens) : '—'}
                       </td>
                       <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.tokensTotal)}</td>
-                      <td className="px-4 py-2 text-right tabular-nums">{formatCost(m.cost, currency)}</td>
                     </tr>
                   ))
                 )}
@@ -1762,7 +1733,6 @@ function OpenCodePanel({ source, account }: { source: RemoteUsageSource; account
                       {hasCacheRead ? fmtNum(detailTotals.cacheReadTokens) : '—'}
                     </td>
                     <td className="px-4 py-2 text-right tabular-nums">{fmtNum(detailTotals.tokensTotal)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{formatCost(detailTotals.cost, currency)}</td>
                   </tr>
                 </tfoot>
               )}
@@ -2411,13 +2381,8 @@ function MimoPanel({ source, account }: { source: RemoteUsageSource; account: Mo
                 {summary?.periodBasis === 'current-month' ? '当前自然月' : '当月'} · 与模型明细同口径
               </span>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <StatCard label="总请求数" value={summary ? fmtNum(summary.totalCount) : '—'} />
-              <StatCard
-                label="按量成本"
-                hint="按量计费金额（账户币种原值折 USD）；套餐通道按 Credits 计量、无金额口径，不计入本数字。当月无按量用量时显示 —"
-                value={summary && summary.totalCost !== undefined ? formatCost(summary.totalCost, currency) : '—'}
-              />
               <StatCard label="总 Tokens" value={summary ? fmtNum(summary.totalTokens) : '—'} />
             </div>
           </section>
@@ -2467,7 +2432,7 @@ function MimoPanel({ source, account }: { source: RemoteUsageSource; account: Mo
                 <span>服务端按「日期 × 模型」聚合 · 当前自然月</span>
                 {monthlySpan && <span>· 覆盖 {monthlySpan}</span>}
                 <span>· 日期为 UTC 时间，准实时更新（与官网账单口径一致）</span>
-                <span className="cursor-help" title="来自 /usage/detail/list（按量，含金额）+ /usage/token-plan/list（套餐，无金额），按「日期 × 模型」合并后按 model 聚合出请求数 / 输入 / 输出 / 总 Tokens / 成本">
+                <span className="cursor-help" title="来自 /usage/detail/list + /usage/token-plan/list，按「日期 × 模型」合并后按 model 聚合出请求数 / 输入 / 输出 / 总 Tokens">
                   · 口径说明
                 </span>
               </div>
@@ -2516,18 +2481,12 @@ function MimoPanel({ source, account }: { source: RemoteUsageSource; account: Mo
                     <th className="text-right px-4 py-2 font-medium">↑ 输入</th>
                     <th className="text-right px-4 py-2 font-medium">↓ 输出</th>
                     <th className="text-right px-4 py-2 font-medium">总 Tokens</th>
-                    <th
-                      className="text-right px-4 py-2 font-medium"
-                      title="成本 = 按量计费金额（账户币种折 USD）；套餐通道按 Credits 计量、无金额口径，纯套餐行显示 —"
-                    >
-                      成本
-                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {shownModels.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                      <td colSpan={5} className="px-4 py-12 text-center text-sm text-muted-foreground">
                         {effectiveDetailMode === 'monthly'
                           ? '暂无当月明细数据（当月无用量或接口未返回行）'
                           : '暂无本地累计数据（自动刷新或手动刷新后会逐步累积）'}
@@ -2541,7 +2500,6 @@ function MimoPanel({ source, account }: { source: RemoteUsageSource; account: Mo
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.tokensIn)}</td>
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.tokensOut)}</td>
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.tokensTotal)}</td>
-                        <td className="px-4 py-2 text-right tabular-nums">{m.cost !== undefined ? formatCost(m.cost, currency) : '—'}</td>
                       </tr>
                     ))
                   )}
@@ -2872,7 +2830,7 @@ function DeepSeekPanel({ source, account }: { source: RemoteUsageSource; account
       {statusKnown && !loggedIn && (
         <div className="rounded-lg border border-border bg-card px-6 py-14 flex flex-col items-center gap-3">
           <p className="text-sm text-muted-foreground">
-            尚未登录 DeepSeek 开放平台。登录后展示账户余额、今日/本月花费与 Token 用量、模型明细及近 7 日趋势。
+            尚未登录 DeepSeek 开放平台。登录后展示账户余额、今日/本月 Token 用量、模型明细及近 7 日趋势。
           </p>
           <button
             onClick={handleLogin}
@@ -2969,10 +2927,8 @@ function DeepSeekPanel({ source, account }: { source: RemoteUsageSource; account
           {/* 用量汇总 */}
           <section>
             <h3 className="text-xs font-semibold text-muted-foreground mb-2">用量</h3>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <StatCard label="今日花费" value={`${curSym}${(usage.todayCost ?? 0).toFixed(4)}`} />
+            <div className="grid grid-cols-2 gap-3">
               <StatCard label="今日 Tokens" value={fmtNum(usage.todayTokens ?? 0)} />
-              <StatCard label="本月花费" value={`${curSym}${(usage.monthCost ?? 0).toFixed(4)}`} />
               <StatCard label="本月 Tokens" value={fmtNum(usage.monthTokens ?? 0)} />
             </div>
           </section>
@@ -2992,7 +2948,7 @@ function DeepSeekPanel({ source, account }: { source: RemoteUsageSource; account
                       <div
                         className={`w-full max-w-7 rounded-t transition-colors ${d.tokens > 0 ? 'bg-primary group-hover:bg-primary/70' : 'bg-muted/40'}`}
                         style={{ height: `${Math.max(Math.round((d.tokens / maxDailyTokens) * 48), d.tokens > 0 ? 4 : 2)}px` }}
-                        title={`${d.date}: ${fmtNum(d.tokens)} tokens · ${curSym}${d.cost.toFixed(4)}`}
+                        title={`${d.date}: ${fmtNum(d.tokens)} tokens`}
                       />
                     </div>
                   ))}
@@ -3005,7 +2961,7 @@ function DeepSeekPanel({ source, account }: { source: RemoteUsageSource; account
                     </div>
                   ))}
                 </div>
-                <div className="mt-2 text-xs text-muted-foreground">柱高按当日 Tokens 归一化；悬停查看 Tokens 与花费。</div>
+                <div className="mt-2 text-xs text-muted-foreground">柱高按当日 Tokens 归一化；悬停查看 Tokens。</div>
               </div>
             ) : (
               <div className="rounded-lg border border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
@@ -3026,13 +2982,12 @@ function DeepSeekPanel({ source, account }: { source: RemoteUsageSource; account
                     <th className="text-right px-4 py-2 font-medium">↑ 输入</th>
                     <th className="text-right px-4 py-2 font-medium">↓ 输出</th>
                     <th className="text-right px-4 py-2 font-medium">总 Tokens</th>
-                    <th className="text-right px-4 py-2 font-medium">花费</th>
                   </tr>
                 </thead>
                 <tbody>
                   {models.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                      <td colSpan={5} className="px-4 py-12 text-center text-sm text-muted-foreground">
                         本月暂无用量数据
                       </td>
                     </tr>
@@ -3044,7 +2999,6 @@ function DeepSeekPanel({ source, account }: { source: RemoteUsageSource; account
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.inputTokens)}</td>
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.outputTokens)}</td>
                         <td className="px-4 py-2 text-right tabular-nums">{fmtNum(m.totalTokens)}</td>
-                        <td className="px-4 py-2 text-right tabular-nums">{curSym}{m.cost.toFixed(4)}</td>
                       </tr>
                     ))
                   )}

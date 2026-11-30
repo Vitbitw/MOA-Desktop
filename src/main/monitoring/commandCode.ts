@@ -292,7 +292,7 @@ const CC_MODE_LABELS: Record<string, string> = {
 
 /** 解析出的单条用量记录（含用于本地累计去重的 id） */
 interface ParsedUsageRecord {
-  /** 记录唯一标识：优先服务端 id，缺失时用「时间|模型|tokens|成本」合成（保证去重可用） */
+  /** 记录唯一标识：优先服务端 id，缺失时用「时间|模型|tokens」合成（保证去重可用） */
   id: string
   /** 记录自身时间（epoch 毫秒；无法解析时省略） */
   createdAtMs?: number
@@ -300,7 +300,6 @@ interface ParsedUsageRecord {
   tokensIn: number
   tokensOut: number
   tokensTotal: number
-  cost: number
 }
 
 /** 解析 /internal/usage 的单条用量记录（一条记录 = 一次请求；兼容 camelCase / snake_case 与 meta 嵌套） */
@@ -310,23 +309,6 @@ function parseUsageRecord(raw: unknown): ParsedUsageRecord | undefined {
   const tokensIn = toNum(raw.tokensIn ?? raw.tokens_in) ?? 0
   const tokensOut = toNum(raw.tokensOut ?? raw.tokens_out) ?? 0
   const tokensTotal = toNum(raw.tokensTotal ?? raw.tokens_total) ?? tokensIn + tokensOut
-  // 成本口径与 Studio 一致（美元）：meta.totalCost 优先；缺失时用 inputCost+outputCost+cacheCost 求和；
-  // 再兜底旧字段（creditsTotal / planPoolDraw / cost，单位可能不同，仅作最后手段）
-  const metaCost = toNum(meta?.totalCost ?? meta?.total_cost)
-  const inputCost = toNum(meta?.inputCost ?? meta?.input_cost)
-  const outputCost = toNum(meta?.outputCost ?? meta?.output_cost)
-  const cacheCost = toNum(meta?.cacheCost ?? meta?.cache_cost)
-  const partsCost =
-    inputCost === undefined && outputCost === undefined && cacheCost === undefined
-      ? undefined
-      : (inputCost ?? 0) + (outputCost ?? 0) + (cacheCost ?? 0)
-  const cost =
-    metaCost ??
-    partsCost ??
-    toNum(raw.creditsTotal ?? raw.credits_total) ??
-    toNum(meta?.planPoolDraw ?? meta?.plan_pool_draw) ??
-    toNum(raw.cost) ??
-    0
   // 模型名：meta.model / meta.modelName 优先（顶层 model 兜底），都缺失时按 Studio 口径回退 mode 展示名。
   // 关键：mode 回退让 learning / web-search / web-fetch 这类无 meta.model 的记录不再被整条丢弃。
   const mode = str(raw.mode)
@@ -342,13 +324,12 @@ function parseUsageRecord(raw: unknown): ParsedUsageRecord | undefined {
   const idRaw = str(raw.id ?? raw.recordId ?? raw.record_id)
   return {
     // 服务端记录稳定带 id；缺失时用可稳定复现的组合键，保证「按 id 去重」仍然成立
-    id: idRaw ?? `${createdAtMs ?? 0}|${model}|${tokensTotal}|${cost}`,
+    id: idRaw ?? `${createdAtMs ?? 0}|${model}|${tokensTotal}`,
     ...(createdAtMs !== undefined ? { createdAtMs } : {}),
     model,
     tokensIn,
     tokensOut,
-    tokensTotal,
-    cost
+    tokensTotal
   }
 }
 
@@ -565,7 +546,7 @@ async function probeCharts(accountId: string, token: string): Promise<void> {
     try {
       const sumRes = await ccGet('/internal/usage/summary', { token })
       const sum = sumRes.status === 200 ? parseSummary(sumRes.body) : undefined
-      if (sum) ref = `参考 summary: requests=${sum.totalCount} cost=${sum.totalCost.toFixed(4)} basis=${sum.periodBasis ?? '?'}`
+      if (sum) ref = `参考 summary: requests=${sum.totalCount} basis=${sum.periodBasis ?? '?'}`
     } catch {
       /* 参照失败不影响探测 */
     }
@@ -584,14 +565,12 @@ async function probeCharts(accountId: string, token: string): Promise<void> {
       const res = await ccGet(`/internal/usage/charts${v.qs}`, { token })
       const parsed = res.status === 200 ? parseUsageCharts(res.body) : null
       const requests = parsed ? parsed.rows.reduce((a, r) => a + r.requests, 0) : 0
-      const cost = parsed ? parsed.rows.reduce((a, r) => a + r.cost, 0) : 0
       const parts = [
         `[${v.label}]`,
         `status=${res.status}`,
         `rows=${parsed?.rows.length ?? 0}`,
         `buckets=${parsed?.buckets ?? 0}`,
         `requests=${requests}`,
-        `cost=${cost.toFixed(4)}`,
         `window=${parsed?.window ? JSON.stringify(parsed.window).slice(0, 160) : '(none)'}`
       ]
       console.log(`[Monitor] probe charts ${parts.join(' ')}`)
@@ -607,21 +586,17 @@ async function probeCharts(accountId: string, token: string): Promise<void> {
 
 // ─── /internal/usage/charts：服务端「模型 × 时间桶」聚合（与 summary 同区间）───
 // 实测（2026-09-17）：GET /internal/usage/charts → 200，根为索引对象（0..N-1，共 28 行），
-// 每行 { model, provider, timeBucket, requests, totalCost, inputCost, outputCost, creditsTotal,
-//        consumedMonthlyCredits, cacheCost, cacheSavings, tokensIn/Out/Total, cacheReadInputTokens, ... }
-// 字段比单条记录更全（含缓存成本/节省、按月额度消耗拆分）；响应可带 window:{from,to,periodBasis}。
+// 每行 { model, provider, timeBucket, requests, tokensIn/Out/Total, cacheReadInputTokens, ... }
+// （响应还带 totalCost / cacheCost 等成本字段，本应用不解析）；响应可带 window:{from,to,periodBasis}。
 // 该端点在 Studio 客户端 0 调用点（服务端在用），因此按"可能变动"处理：解析失败即区块级降级。
 
 /** charts 的单行（模型 × 时间桶） */
 export interface UsageChartRow {
   model: string
   requests: number
-  cost: number
   tokensIn: number
   tokensOut: number
   tokensTotal: number
-  cacheCost: number
-  cacheSavings: number
 }
 
 export interface UsageChartsParse {
@@ -658,12 +633,9 @@ export function parseUsageCharts(body: unknown): UsageChartsParse | null {
     rows.push({
       model,
       requests: toNum(raw.requests) ?? 0,
-      cost: toNum(raw.totalCost ?? raw.cost) ?? 0,
       tokensIn: toNum(raw.tokensIn ?? raw.tokens_in) ?? 0,
       tokensOut: toNum(raw.tokensOut ?? raw.tokens_out) ?? 0,
-      tokensTotal: toNum(raw.tokensTotal ?? raw.tokens_total) ?? 0,
-      cacheCost: toNum(raw.cacheCost ?? raw.cache_cost) ?? 0,
-      cacheSavings: toNum(raw.cacheSavings ?? raw.cache_savings) ?? 0
+      tokensTotal: toNum(raw.tokensTotal ?? raw.tokens_total) ?? 0
     })
   }
   if (rows.length === 0) return null
@@ -689,39 +661,30 @@ export function parseUsageCharts(body: unknown): UsageChartsParse | null {
   return { rows, buckets: bucketSet.size, ...(window ? { window } : {}) }
 }
 
-/** 把「模型 × 时间桶」行按模型汇总为展示行（服务端已聚合，这里只做跨桶相加；按成本降序） */
+/** 把「模型 × 时间桶」行按模型汇总为展示行（服务端已聚合，这里只做跨桶相加；按 tokens 降序） */
 export function aggregateChartRows(rows: UsageChartRow[]): Array<{
   model: string
   requests: number
-  cost: number
   tokensIn: number
   tokensOut: number
   tokensTotal: number
-  cacheCost: number
-  cacheSavings: number
 }> {
-  const map = new Map<string, { model: string; requests: number; cost: number; tokensIn: number; tokensOut: number; tokensTotal: number; cacheCost: number; cacheSavings: number }>()
+  const map = new Map<string, { model: string; requests: number; tokensIn: number; tokensOut: number; tokensTotal: number }>()
   for (const r of rows) {
     const agg = map.get(r.model) ?? {
       model: r.model,
       requests: 0,
-      cost: 0,
       tokensIn: 0,
       tokensOut: 0,
-      tokensTotal: 0,
-      cacheCost: 0,
-      cacheSavings: 0
+      tokensTotal: 0
     }
     agg.requests += r.requests
-    agg.cost += r.cost
     agg.tokensIn += r.tokensIn
     agg.tokensOut += r.tokensOut
     agg.tokensTotal += r.tokensTotal
-    agg.cacheCost += r.cacheCost
-    agg.cacheSavings += r.cacheSavings
     map.set(r.model, agg)
   }
-  return Array.from(map.values()).sort((a, b) => b.cost - a.cost || b.tokensTotal - a.tokensTotal)
+  return Array.from(map.values()).sort((a, b) => b.tokensTotal - a.tokensTotal)
 }
 
 /** 记录集合的时间范围（epoch 毫秒）：用于说明明细覆盖的时间跨度，而非只给条数 */
@@ -777,22 +740,21 @@ export function classifyTotalFailure(input: TotalFailureInput): { code: 'network
   return null
 }
 
-/** 按模型聚合请求记录（请求数 / tokens / 成本，按成本降序、tokens 次之） */
+/** 按模型聚合请求记录（请求数 / tokens，按 tokens 降序） */
 function aggregateRecords(records: unknown[]): NonNullable<CommandCodeUsage['models']> | undefined {
   if (records.length === 0) return undefined
-  const map = new Map<string, { model: string; requests: number; cost: number; tokensIn: number; tokensOut: number; tokensTotal: number }>()
+  const map = new Map<string, { model: string; requests: number; tokensIn: number; tokensOut: number; tokensTotal: number }>()
   for (const raw of records) {
     const rec = parseUsageRecord(raw)
     if (!rec) continue
-    const agg = map.get(rec.model) ?? { model: rec.model, requests: 0, cost: 0, tokensIn: 0, tokensOut: 0, tokensTotal: 0 }
+    const agg = map.get(rec.model) ?? { model: rec.model, requests: 0, tokensIn: 0, tokensOut: 0, tokensTotal: 0 }
     agg.requests += 1
-    agg.cost += rec.cost
     agg.tokensIn += rec.tokensIn
     agg.tokensOut += rec.tokensOut
     agg.tokensTotal += rec.tokensTotal
     map.set(rec.model, agg)
   }
-  const rows = Array.from(map.values()).sort((a, b) => b.cost - a.cost || b.tokensTotal - a.tokensTotal)
+  const rows = Array.from(map.values()).sort((a, b) => b.tokensTotal - a.tokensTotal)
   return rows.length > 0 ? rows : undefined
 }
 
@@ -805,14 +767,12 @@ function parseSummary(body: unknown): CommandCodeUsage['summary'] {
   const unwrapped = unwrapSuccess(body)
   if (!isObj(unwrapped)) return undefined
   const totalCount = toNum(unwrapped.totalCount)
-  const totalCost = toNum(unwrapped.totalCost)
   const totalTokens = toNum(unwrapped.totalTokens)
   const successRate = toNum(unwrapped.successRate)
   const periodBasis = str(unwrapped.periodBasis ?? unwrapped.period_basis)
-  if (totalCount === undefined && totalCost === undefined) return undefined
+  if (totalCount === undefined) return undefined
   return {
     totalCount: totalCount ?? 0,
-    totalCost: totalCost ?? 0,
     totalTokens: totalTokens ?? 0,
     successRate: successRate ?? 0,
     ...(periodBasis ? { periodBasis } : {})

@@ -28,7 +28,8 @@ const EXPORT_RANGE_DAYS = 30
 /**
  * usage export CSV 核心列（前 13 列逐字校验）。
  * 实测 2026-09-29：服务端移除末列 last_active_at（14 → 13 列）→ 历史「14 列逐字」校验每次都降级。
- * 校验策略 = 核心列逐字前缀匹配 + 数据行宽随表头实际列数（解析只读前 13 列索引）：
+ * 校验策略 = 核心列逐字前缀匹配 + 数据行宽随表头实际列数（解析只读前 12 列索引；
+ * 末列 cost_micro_cents 仅参与表头形态校验，值不解析——成本核算已移除）：
  *   - 末尾列增删 → 前缀仍逐字命中（安全：末列不参与解析）；
  *   - 中间插列 / 删列 / 改名 → 前缀不匹配 → null → 区块级降级，不猜形态。
  */
@@ -119,7 +120,7 @@ export function parseOpenCodeUsage(body: unknown): OpenCodeUsage['windows'] | nu
 
 // ─── 明细导出 CSV（v2 usage export：按「天 × 模型」聚合行）───
 
-/** 明细导出单行（已归一：数值缺省 0、成本折算 USD、tokensTotal 五字段之和） */
+/** 明细导出单行（已归一：数值缺省 0、tokensTotal 五字段之和） */
 export interface ExportRow {
   /** 日期键 'YYYY-MM-DD'（本地累计自然键 = `${day}|${model}`） */
   day: string
@@ -134,8 +135,6 @@ export interface ExportRow {
   cacheWrite1hTokens: number
   /** 总 Tokens 口径 = 输入 + 输出 + 缓存读取 + 缓存写入（5 分钟 + 1 小时） */
   tokensTotal: number
-  /** 等价成本（USD；cost_micro_cents / 1e8） */
-  cost: number
 }
 
 /**
@@ -185,8 +184,7 @@ export function parseUsageExportCsv(text: string): ExportRow[] | null {
       cacheReadTokens,
       cacheWrite5mTokens,
       cacheWrite1hTokens,
-      tokensTotal: tokensIn + tokensOut + cacheReadTokens + cacheWrite5mTokens + cacheWrite1hTokens,
-      cost: (toNum(f[12]) ?? 0) / 1e8
+      tokensTotal: tokensIn + tokensOut + cacheReadTokens + cacheWrite5mTokens + cacheWrite1hTokens
     })
   }
   if (skipped > 0) {
@@ -195,24 +193,23 @@ export function parseUsageExportCsv(text: string): ExportRow[] | null {
   return rows
 }
 
-/** 把「天 × 模型」行按模型 SUM（requests / tokens / cost），成本降序（tokensTotal 次之） */
+/** 把「天 × 模型」行按模型 SUM（requests / tokens），按 tokensTotal 降序 */
 export function aggregateExportRows(rows: ExportRow[]): NonNullable<OpenCodeUsage['models']> {
   const map = new Map<
     string,
-    { model: string; requests: number; cost: number; tokensIn: number; tokensOut: number; cacheReadTokens: number; tokensTotal: number }
+    { model: string; requests: number; tokensIn: number; tokensOut: number; cacheReadTokens: number; tokensTotal: number }
   >()
   for (const r of rows) {
     const agg =
-      map.get(r.model) ?? { model: r.model, requests: 0, cost: 0, tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, tokensTotal: 0 }
+      map.get(r.model) ?? { model: r.model, requests: 0, tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, tokensTotal: 0 }
     agg.requests += r.requests
-    agg.cost += r.cost
     agg.tokensIn += r.tokensIn
     agg.tokensOut += r.tokensOut
     agg.cacheReadTokens += r.cacheReadTokens
     agg.tokensTotal += r.tokensTotal
     map.set(r.model, agg)
   }
-  return Array.from(map.values()).sort((a, b) => b.cost - a.cost || b.tokensTotal - a.tokensTotal)
+  return Array.from(map.values()).sort((a, b) => b.tokensTotal - a.tokensTotal)
 }
 
 // ─── 主入口：拉取并归一化 ───
@@ -295,7 +292,6 @@ export async function refreshOpenCodeUsage(accountId: string): Promise<OpenCodeR
               tokensIn: r.tokensIn,
               tokensOut: r.tokensOut,
               tokensTotal: r.tokensTotal,
-              cost: r.cost,
               requests: r.requests
             }))
             persisted = persistUsageRecords(accountId, records)

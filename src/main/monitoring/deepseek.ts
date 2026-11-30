@@ -2,7 +2,7 @@
 // 职责：
 //   1. 应用内登录窗：加载 platform.deepseek.com，登录后从 localStorage 捕获 userToken
 //   2. 用量拉取：/user/balance（余额，Bearer API Key）；
-//      /api/v0/usage/amount|cost（平台用量，Bearer userToken，回退 API Key）
+//      /api/v0/usage/amount（平台用量，Bearer userToken，回退 API Key）
 //   3. 归一化为 DeepSeekUsage，区块级优雅降级
 // 网络请求统一走 fetchProxy（尊重用户的网络代理设置）。
 // 注意：平台用量接口需要浏览器登录态 userToken（localStorage），余额接口仅需 API Key。
@@ -229,9 +229,9 @@ function fetchUserSummary(userToken: string): Promise<DsResponse> {
   })
 }
 
-/** 平台用量请求（Bearer userToken / API Key），需带 Referer 通过平台校验 */
-function fetchPlatformUsage(kind: 'amount' | 'cost', token: string, year: number, month: number): Promise<DsResponse> {
-  return dsGet(`${PLATFORM_API_BASE}/usage/${kind}?month=${month}&year=${year}`, token, {
+/** 平台用量请求（amount，Bearer userToken / API Key），需带 Referer 通过平台校验 */
+function fetchPlatformUsage(token: string, year: number, month: number): Promise<DsResponse> {
+  return dsGet(`${PLATFORM_API_BASE}/usage/amount?month=${month}&year=${year}`, token, {
     Referer: 'https://platform.deepseek.com/usage'
   })
 }
@@ -325,7 +325,7 @@ interface UsagePayload {
   days: unknown[]
 }
 
-/** 提取 total/days：biz_data 可能是对象（amount）或数组（cost，取首个） */
+/** 提取 total/days：biz_data 可能是对象，或数组（取首个） */
 function extractPayload(body: unknown): UsagePayload | null {
   const root = isObj(body) ? body : null
   const data = root && isObj(root.data) ? root.data : null
@@ -357,7 +357,7 @@ function parseAmount(
     monthTokens += total
     requests += req
     if (!model) return
-    const cur = byModel.get(model) ?? { model, inputTokens: 0, outputTokens: 0, totalTokens: 0, requests: 0, cost: 0 }
+    const cur = byModel.get(model) ?? { model, inputTokens: 0, outputTokens: 0, totalTokens: 0, requests: 0 }
     cur.inputTokens += input
     cur.outputTokens += output
     cur.totalTokens += total
@@ -368,40 +368,6 @@ function parseAmount(
   for (const raw of payload.total) addTotal(raw)
 
   return { models: Array.from(byModel.values()), monthTokens, requests }
-}
-
-/** 解析 cost 响应：按模型聚合花费 + 每日花费 */
-function parseCost(payload: UsagePayload): { costByModel: Map<string, number>; costByDay: Map<string, number> } {
-  const costByModel = new Map<string, number>()
-  const costByDay = new Map<string, number>()
-
-  const sumCost = (record: unknown): number => {
-    let cost = 0
-    if (!isObj(record) || !Array.isArray(record.usage)) return cost
-    for (const u of record.usage) {
-      if (!isObj(u)) continue
-      if (u.type === 'REQUEST') continue
-      cost += toNum(u.amount) ?? 0
-    }
-    return cost
-  }
-
-  for (const raw of payload.total) {
-    const model = isObj(raw) && typeof raw.model === 'string' ? raw.model : ''
-    if (!model) continue
-    costByModel.set(model, (costByModel.get(model) ?? 0) + sumCost(raw))
-  }
-
-  for (const day of payload.days) {
-    if (!isObj(day) || typeof day.date !== 'string') continue
-    let dayCost = 0
-    if (Array.isArray(day.data)) {
-      for (const raw of day.data) dayCost += sumCost(raw)
-    }
-    costByDay.set(day.date, (costByDay.get(day.date) ?? 0) + dayCost)
-  }
-
-  return { costByModel, costByDay }
 }
 
 /** 生成近 7 日（含今天）日期键，格式 YYYY-MM-DD */
@@ -433,7 +399,7 @@ export type DeepSeekRefreshResult =
 
 /**
  * 拉取 DeepSeek 用量。
- * 并行请求：余额（API Key，可选）+ 平台用量 amount/cost（userToken，回退 API Key）。
+ * 并行请求：余额（API Key，可选）+ 平台用量 amount（userToken，回退 API Key）。
  * 用量接口 401/403 → session_expired；其余网络异常 → network。
  */
 export async function refreshDeepSeekUsage(accountId: string): Promise<DeepSeekRefreshResult> {
@@ -451,7 +417,7 @@ export async function refreshDeepSeekUsage(accountId: string): Promise<DeepSeekR
   const hasBalanceSource = !!userToken || !!apiKey
   if (userToken) jobs.push(fetchUserSummary(userToken))
   else if (apiKey) jobs.push(fetchBalance(apiKey))
-  jobs.push(fetchPlatformUsage('amount', usageToken, year, month), fetchPlatformUsage('cost', usageToken, year, month))
+  jobs.push(fetchPlatformUsage(usageToken, year, month))
   let results: PromiseSettledResult<DsResponse>[]
   try {
     results = await Promise.allSettled(jobs)
@@ -462,13 +428,12 @@ export async function refreshDeepSeekUsage(accountId: string): Promise<DeepSeekR
   const get = (i: number): DsResponse | null => (results[i]?.status === 'fulfilled' ? results[i].value : null)
   const balRes = hasBalanceSource ? get(0) : null
   const amtRes = get(hasBalanceSource ? 1 : 0)
-  const costRes = get(hasBalanceSource ? 2 : 1)
   if (DEBUG) {
-    console.log(`[Monitor] deepseek refresh(${accountId}): balance=${balRes?.status ?? 0} amount=${amtRes?.status ?? 0} cost=${costRes?.status ?? 0} (balanceSrc=${userToken ? 'userSummary' : apiKey ? 'userBalance' : 'none'}, usageAuth=${userToken ? 'userToken' : 'apiKey'})`)
+    console.log(`[Monitor] deepseek refresh(${accountId}): balance=${balRes?.status ?? 0} amount=${amtRes?.status ?? 0} (balanceSrc=${userToken ? 'userSummary' : apiKey ? 'userBalance' : 'none'}, usageAuth=${userToken ? 'userToken' : 'apiKey'})`)
   }
 
   // 用量接口 401/403 → 登录态失效（userToken 过期或 API Key 无权访问平台用量）
-  if ((amtRes && (amtRes.status === 401 || amtRes.status === 403)) || (costRes && (costRes.status === 401 || costRes.status === 403))) {
+  if (amtRes && (amtRes.status === 401 || amtRes.status === 403)) {
     return { ok: false, code: 'session_expired' }
   }
 
@@ -483,38 +448,24 @@ export async function refreshDeepSeekUsage(accountId: string): Promise<DeepSeekR
     }
   }
 
-  // 用量（需 amount 与 cost 至少一个成功）
+  // 用量
   const amtPayload = amtRes && amtRes.status === 200 ? extractPayload(amtRes.body) : null
-  const costPayload = costRes && costRes.status === 200 ? extractPayload(costRes.body) : null
   // 诊断：接口状态与解析结果，用于排查趋势/用量数据异常（MOA_MONITOR_DEBUG=1）
   if (DEBUG) {
     console.log(
-      `[Monitor] deepseek usage parse: amount=${amtRes?.status ?? 0}(${amtPayload ? `total:${amtPayload.total.length},days:${amtPayload.days.length}` : 'null'}) cost=${costRes?.status ?? 0}(${costPayload ? `total:${costPayload.total.length},days:${costPayload.days.length}` : 'null'})`
+      `[Monitor] deepseek usage parse: amount=${amtRes?.status ?? 0}(${amtPayload ? `total:${amtPayload.total.length},days:${amtPayload.days.length}` : 'null'})`
     )
   }
   if (DEBUG && amtRes && amtRes.status !== 500) {
     const preview = JSON.stringify(amtRes?.body ?? null)
     console.log(`[Monitor] deepseek amount body (${preview.length} chars):`, preview.slice(0, 300))
   }
-  if (amtPayload || costPayload) {
-    const amount = amtPayload ? parseAmount(amtPayload) : null
-    const cost = costPayload ? parseCost(costPayload) : null
+  if (amtPayload) {
+    const amount = parseAmount(amtPayload)
 
-    // 按模型合并：tokens 来自 amount，花费来自 cost
-    const models = new Map<string, DeepSeekModelUsage>()
-    if (amount) {
-      for (const m of amount.models) models.set(m.model, m)
-    }
-    if (cost) {
-      for (const [model, c] of cost.costByModel) {
-        const cur = models.get(model) ?? { model, inputTokens: 0, outputTokens: 0, totalTokens: 0, requests: 0, cost: 0 }
-        cur.cost = c
-        models.set(model, cur)
-      }
-    }
-    const modelRows = Array.from(models.values())
-      .filter((m) => m.totalTokens > 0 || m.cost > 0)
-      .sort((a, b) => b.cost - a.cost || b.totalTokens - a.totalTokens)
+    const modelRows = amount.models
+      .filter((m) => m.totalTokens > 0)
+      .sort((a, b) => b.totalTokens - a.totalTokens)
     if (modelRows.length > 0) data.models = modelRows
 
     // 日趋势（近 7 日）：日期统一归一化为数值 key，避免格式/时区差异导致全部失配
@@ -533,19 +484,12 @@ export async function refreshDeepSeekUsage(accountId: string): Promise<DeepSeekR
       }
       tokensByDay.set(dn, (tokensByDay.get(dn) ?? 0) + tokens)
     }
-    const rawCostByDay = cost?.costByDay ?? new Map<string, number>()
-    const costByDay = new Map<number, number>()
-    for (const [date, c] of rawCostByDay) {
-      const dn = toDateNum(date)
-      if (dn !== null) costByDay.set(dn, (costByDay.get(dn) ?? 0) + c)
-    }
     const sevenKeys = lastSevenDaysKeys(now)
     const daily: DeepSeekDailyUsage[] = sevenKeys.map((key) => {
       const dn = toDateNum(key) ?? 0
       return {
         date: key,
-        tokens: Math.round(tokensByDay.get(dn) ?? 0),
-        cost: costByDay.get(dn) ?? 0
+        tokens: Math.round(tokensByDay.get(dn) ?? 0)
       }
     })
     data.daily = daily
@@ -555,10 +499,8 @@ export async function refreshDeepSeekUsage(accountId: string): Promise<DeepSeekR
 
     const today = daily[6]
     data.todayTokens = today?.tokens ?? 0
-    data.todayCost = today?.cost ?? 0
-    // 当月汇总：amount.total 为当月全部 tokens，cost.total 为当月全部花费（近 7 日只是当月子集）
-    data.monthTokens = amount?.monthTokens ?? Math.round(daily.reduce((sum, d) => sum + d.tokens, 0))
-    data.monthCost = cost ? Array.from(cost.costByModel.values()).reduce((sum, c) => sum + c, 0) : daily.reduce((sum, d) => sum + d.cost, 0)
+    // 当月汇总：amount.total 为当月全部 tokens（近 7 日只是当月子集）
+    data.monthTokens = amount.monthTokens ?? Math.round(daily.reduce((sum, d) => sum + d.tokens, 0))
     // 余额中有币种则用余额币种，否则 CNY
     data.currency = data.balance?.infos[0]?.currency ?? 'CNY'
     data.sourcesAvailable.usage = true

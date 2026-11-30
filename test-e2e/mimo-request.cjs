@@ -219,12 +219,12 @@ async function main() {
     const planOnly = rows.find((r) => r.model === 'mimo-v2.5')
     ok(rows.length === 2, '模型明细 2 行（合并行 flash + 纯套餐行 v2.5）', rows)
     ok(flash && flash.requests === 5 && flash.tokensTotal === 340, '同 (日期, 模型) 双通道相加：请求 2+3 / tokens 140+200', flash)
-    ok(flash && flash.cost !== undefined && Math.abs(flash.cost * 7.2 - 3) < 1e-6, '成本 = 按量金额（3 元 → USD 归一）', flash)
-    ok(!planOnly || planOnly.cost === undefined, '纯套餐行成本缺省（UI 显示 "—"，不伪造金额）', planOnly)
+    ok(flash && !('cost' in flash), '成本字段已移除（服务端 consumedAmount 不再解析）', flash)
+    ok(planOnly && !('cost' in planOnly), '纯套餐行同样无成本字段', planOnly)
     ok(res.ok && res.data.summary.totalCount === 6, '汇总 = 合并后总量（flash 2+3 + 纯套餐行 1）', res.ok ? res.data.summary : res)
     ok(
-      res.ok && res.data.summary.totalCost !== undefined && Math.abs(res.data.summary.totalCost * 7.2 - 3) < 1e-6,
-      '汇总按量成本仅含金额通道',
+      res.ok && !('totalCost' in res.data.summary),
+      '汇总无 totalCost（成本核算已移除）',
       res.ok ? res.data.summary : res
     )
 

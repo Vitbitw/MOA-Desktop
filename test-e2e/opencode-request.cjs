@@ -213,16 +213,16 @@ async function main() {
     ok(Array.isArray(models) && models.length === 2, 'models = 2 个模型（按模型聚合）', models)
     const m1 = Array.isArray(models) ? models[0] : null
     const m2 = Array.isArray(models) ? models[1] : null
-    eq(m1 && m1.model, 'deepseek-v4.1-flash', '成本降序：deepseek-v4.1-flash 在首位')
+    eq(m1 && m1.model, 'deepseek-v4.1-flash', 'tokensTotal 降序：deepseek-v4.1-flash 在首位')
     eq(m2 && m2.model, 'deepseek-v4-flash', '次位 = deepseek-v4-flash')
     eq(m1 && m1.requests, 298, 'requests = 列值（298）')
     eq(m1 && m1.tokensIn, 1418794, 'tokensIn')
     eq(m1 && m1.tokensOut, 341157, 'tokensOut')
     eq(m1 && m1.cacheReadTokens, 35582464, 'cacheReadTokens')
     eq(m1 && m1.tokensTotal, ROW1_TOKENS_TOTAL, 'tokensTotal = 输入 + 输出 + 缓存读取 + 缓存写入（五字段之和）')
-    closeTo(m1 && m1.cost, ROW1_COST, 'cost = cost_micro_cents / 1e8 = $0.52426066')
+    ok(m1 && !('cost' in m1), 'cost 字段已移除（cost_micro_cents 不再解析）')
     eq(m2 && m2.tokensTotal, 85 + 29, '第二行 tokensTotal = 114（cache 全 0）')
-    closeTo(m2 && m2.cost, 3015 / 1e8, '第二行 cost = 3015 / 1e8')
+    ok(m2 && !('cost' in m2), '第二行同样无 cost 字段')
     // 覆盖信息
     const cov = res.ok ? res.data.modelsCoverage : undefined
     eq(cov && cov.rangeDays, 30, 'modelsCoverage.rangeDays = 30')
@@ -242,7 +242,7 @@ async function main() {
     eq(call && call.rows[0].requests, 298, '落库 requests = 列值')
     eq(call && call.rows[0].tokensIn, 1418794, '落库 tokensIn')
     eq(call && call.rows[0].tokensTotal, ROW1_TOKENS_TOTAL, '落库 tokensTotal = 五字段之和')
-    closeTo(call && call.rows[0].cost, ROW1_COST, '落库 cost = microcents / 1e8')
+    ok(call && !('cost' in call.rows[0]), '落库行无 cost 字段（成本核算已移除）')
     eq(call && call.rows[1].id, '2026-09-27|deepseek-v4-flash', '第二行落库 id（同日不同模型不撞键）')
   }
 
@@ -389,7 +389,7 @@ async function main() {
     eq(rows && rows[0].model, 'deepseek-v4.1-flash', 'model 解析')
     eq(rows && rows[0].cacheWrite5mTokens, 0, '数值字段 = 0 时解析为 0（非缺省）')
     eq(rows && rows[1].requests, 1, '第二行 requests')
-    closeTo(rows && rows[1].cost, 3015 / 1e8, '第二行 cost 换算')
+    ok(rows && !('cost' in rows[1]), 'CSV 行无 cost 字段（末列仅作表头校验）')
 
     // \n 兼容（服务端若改换行符不炸）
     const lfRows = parseUsageExportCsv([CSV_HEADER, CSV_ROW_1].join(LF))
@@ -451,11 +451,11 @@ async function main() {
     )
     const agg = aggregateExportRows(rows)
     eq(agg.length, 2, '多行按模型聚合 → 2 行（同日不同天同模型合并）')
-    eq(agg[0].model, 'deepseek-v4.1-flash', '成本降序：v4.1 在前')
+    eq(agg[0].model, 'deepseek-v4.1-flash', 'tokensTotal 降序：v4.1 在前')
     eq(agg[0].requests, 596, '同模型跨天 SUM：requests 298 × 2')
     eq(agg[0].tokensIn, 1418794 * 2, 'tokensIn SUM')
     eq(agg[0].tokensTotal, ROW1_TOKENS_TOTAL * 2, 'tokensTotal SUM')
-    closeTo(agg[0].cost, ROW1_COST * 2, 'cost SUM（跨天相加）')
+    ok(agg[0] && !('cost' in agg[0]), '聚合行无 cost 字段')
     eq(agg[1].model, 'deepseek-v4-flash', '次位为 deepseek-v4-flash')
     eq(agg[1].requests, 1, '单行模型原值')
     eq(aggregateExportRows([]).length, 0, '空输入 → 空数组')

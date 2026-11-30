@@ -22,7 +22,6 @@ export interface AccumulatedRecordInput {
   tokensIn: number
   tokensOut: number
   tokensTotal: number
-  cost: number
   /** 该记录代表的请求次数（CC 逐条记录 = 1；MiMo 聚合行 = 行内 requestCount）。缺省 1 */
   requests?: number
 }
@@ -41,22 +40,20 @@ export function persistUsageRecords(accountId: string, rows: AccumulatedRecordIn
     try {
       const res = db.exec(
         `INSERT INTO cc_usage_records
-           (source_id, record_id, created_at, model, tokens_in, tokens_out, tokens_total, cost, requests, first_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (source_id, record_id, created_at, model, tokens_in, tokens_out, tokens_total, requests, first_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(source_id, record_id) DO UPDATE SET
            created_at   = excluded.created_at,
            model        = excluded.model,
            tokens_in    = excluded.tokens_in,
            tokens_out   = excluded.tokens_out,
            tokens_total = excluded.tokens_total,
-           cost         = excluded.cost,
            requests     = excluded.requests
          WHERE cc_usage_records.created_at   != excluded.created_at
             OR cc_usage_records.model        != excluded.model
             OR cc_usage_records.tokens_in    != excluded.tokens_in
             OR cc_usage_records.tokens_out   != excluded.tokens_out
             OR cc_usage_records.tokens_total != excluded.tokens_total
-            OR cc_usage_records.cost         != excluded.cost
             OR cc_usage_records.requests     != excluded.requests`,
         [
           accountId,
@@ -66,7 +63,6 @@ export function persistUsageRecords(accountId: string, rows: AccumulatedRecordIn
           r.tokensIn,
           r.tokensOut,
           r.tokensTotal,
-          r.cost,
           r.requests ?? 1,
           now
         ]
@@ -83,27 +79,25 @@ export function persistUsageRecords(accountId: string, rows: AccumulatedRecordIn
   return affected
 }
 
-/** 读取某账号的本地累计按模型用量（按成本降序；无数据时 models 为空数组） */
+/** 读取某账号的本地累计按模型用量（按 tokens 降序；无数据时 models 为空数组） */
 export function getCumulativeUsage(accountId: string): CumulativeModelUsage {
   const db = getDatabase()
   const models = db.query<{
     model: string
     requests: number
-    cost: number
     tokensIn: number
     tokensOut: number
     tokensTotal: number
   }>(
     `SELECT model,
             SUM(requests) AS requests,
-            SUM(cost)     AS cost,
             SUM(tokens_in) AS tokensIn,
             SUM(tokens_out) AS tokensOut,
             SUM(tokens_total) AS tokensTotal
        FROM cc_usage_records
       WHERE source_id = ?
       GROUP BY model
-      ORDER BY cost DESC, tokensTotal DESC`,
+      ORDER BY tokensTotal DESC`,
     [accountId]
   )
 
@@ -123,7 +117,6 @@ export function getCumulativeUsage(accountId: string): CumulativeModelUsage {
     models: models.map((m) => ({
       model: String(m.model),
       requests: Number(m.requests) || 0,
-      cost: Number(m.cost) || 0,
       tokensIn: Number(m.tokensIn) || 0,
       tokensOut: Number(m.tokensOut) || 0,
       tokensTotal: Number(m.tokensTotal) || 0

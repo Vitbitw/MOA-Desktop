@@ -78,8 +78,8 @@ async function main() {
 
   console.log('[1] CC 逐条记录：首插计入 / 重复采集幂等')
   const ccRows = [
-    { id: 'r1', createdAtMs: 1000, model: 'm-a', tokensIn: 10, tokensOut: 20, tokensTotal: 30, cost: 0.5 },
-    { id: 'r2', createdAtMs: 2000, model: 'm-b', tokensIn: 1, tokensOut: 2, tokensTotal: 3, cost: 0.1 }
+    { id: 'r1', createdAtMs: 1000, model: 'm-a', tokensIn: 10, tokensOut: 20, tokensTotal: 30 },
+    { id: 'r2', createdAtMs: 2000, model: 'm-b', tokensIn: 1, tokensOut: 2, tokensTotal: 3 }
   ]
   eq(persistUsageRecords('cc-1', ccRows), 2, '首插 2 条 → affected=2')
   eq(persistUsageRecords('cc-1', ccRows), 0, '重复采集同值 → affected=0（幂等）')
@@ -102,17 +102,16 @@ async function main() {
     tokensIn: 1000,
     tokensOut: 2000,
     tokensTotal: 3000,
-    cost: 1.5,
     requests: 50
   }
   eq(persistUsageRecords('mimo-1', [mimoRow]), 1, '首插聚合行 → affected=1')
   eq(persistUsageRecords('mimo-1', [mimoRow]), 0, '同值重采 → affected=0')
-  eq(persistUsageRecords('mimo-1', [{ ...mimoRow, requests: 60, tokensTotal: 3600, cost: 1.8 }]), 1, '行内用量增长 → affected=1（覆盖）')
+  eq(persistUsageRecords('mimo-1', [{ ...mimoRow, requests: 60, tokensTotal: 3600 }]), 1, '行内用量增长 → affected=1（覆盖）')
   cum = getCumulativeUsage('mimo-1')
   eq(cum.records, 1, '同自然键只保留一行')
   eq(cum.models[0].requests, 60, 'requests 取最新行值')
   eq(cum.models[0].tokensTotal, 3600, 'tokensTotal 取最新行值')
-  eq(cum.models[0].cost, 1.8, 'cost 取最新行值')
+  ok(!('cost' in cum.models[0]), '累计行无 cost 字段（成本核算已移除）')
 
   console.log('[3] 隔离与采集状态')
   eq(getCumulativeUsage('mimo-1').records, 1, 'mimo-1 不受 cc-1 影响')

@@ -101,20 +101,16 @@ console.log('\n[1] parseUsageRecord：模型名与成本口径')
   eq(f.parseUsageRecord({ tokensTotal: 10, mode: 'web-search', meta: {} }).model, 'web-search', 'mode=web-search → web-search')
   eq(f.parseUsageRecord({ tokensTotal: 10, mode: 'weird-mode', meta: {} }).model, 'weird-mode', '未知 mode 原样兜底')
   ok(f.parseUsageRecord({ tokensTotal: 10, meta: {} }) === undefined, '既无 model 也无 mode → 仍丢弃')
-  eq(f.parseUsageRecord(rec(undefined, { meta: { model: 'm', totalCost: 1.25 } })).cost, 1.25, '成本优先 meta.totalCost')
-  eq(
-    f.parseUsageRecord(rec(undefined, { meta: { model: 'm', inputCost: 1, outputCost: 2, cacheCost: 0.25, creditsTotal: 999 } })).cost,
-    3.25,
-    'totalCost 缺失 → 分项求和（studio 口径）'
+  ok(
+    !('cost' in f.parseUsageRecord(rec(undefined, { meta: { model: 'm', totalCost: 1.25 } }))),
+    'cost 字段已移除（成本核算删）：服务端 totalCost 不再解析'
   )
-  eq(f.parseUsageRecord({ tokensTotal: 10, creditsTotal: 7, meta: { model: 'm' } }).cost, 7, '分项也缺失 → creditsTotal 兜底')
-  eq(f.parseUsageRecord(rec(undefined, { meta: { model: 'm' } })).cost, 0, '全缺失 → 0')
 
   // id / createdAt（本地累计去重依赖）
   const withId = f.parseUsageRecord({ id: 'rec-1', createdAt: '2026-09-17T02:00:00.000Z', tokensTotal: 5, meta: { model: 'm' } })
   eq([withId.id, withId.createdAtMs], ['rec-1', Date.parse('2026-09-17T02:00:00.000Z')], 'id / createdAt 解析')
   const noId = f.parseUsageRecord({ createdAt: '2026-09-17T02:00:00.000Z', tokensTotal: 5, meta: { model: 'm' } })
-  ok(noId.id.includes('|m|5|'), '无 id 时合成组合键: ' + noId.id)
+  ok(noId.id.endsWith('|m|5'), '无 id 时合成组合键（时间|模型|tokens）: ' + noId.id)
   eq(
     f.parseUsageRecord({ createdAt: '2026-09-17T02:00:00.000Z', tokensTotal: 5, meta: { model: 'm' } }).id,
     noId.id,
@@ -127,9 +123,9 @@ console.log('\n[1] parseUsageRecord：模型名与成本口径')
   {
     const calls = []
     const pages = [
-      pageResp([rec(undefined, { meta: { model: 'a', totalCost: 1 } }), rec(undefined, { meta: { model: 'b', totalCost: 2 } })], 'CUR1', 30),
-      pageResp([rec(undefined, { meta: { model: 'b', totalCost: 3 } }), rec(undefined, { mode: 'web-search' })], 'CUR2', 30),
-      pageResp([rec(undefined, { meta: { model: 'c', totalCost: 4 } })], null, 30)
+      pageResp([rec(undefined, { tokensTotal: 100, meta: { model: 'a' } }), rec(undefined, { tokensTotal: 200, meta: { model: 'b' } })], 'CUR1', 30),
+      pageResp([rec(undefined, { tokensTotal: 200, meta: { model: 'b' } }), rec(undefined, { tokensTotal: 50, mode: 'web-search' })], 'CUR2', 30),
+      pageResp([rec(undefined, { tokensTotal: 300, meta: { model: 'c' } })], null, 30)
     ]
     const ccGet = async (url) => {
       calls.push(url)
@@ -146,9 +142,10 @@ console.log('\n[1] parseUsageRecord：模型名与成本口径')
     ok(calls[0].includes('limit=100') && !calls[0].includes('cursor'), '第 1 页 limit=100 且不带 cursor')
     ok(calls[1].includes('cursor=CUR1') && calls[2].includes('cursor=CUR2'), '后续页带上一页 nextCursor')
     const models = f.aggregateRecords(res.records)
-    eq(models.map((m) => m.model), ['b', 'c', 'a', 'web-search'], '按成本降序聚合（b=5, c=4, a=1, web-search=0）')
+    eq(models.map((m) => m.model), ['b', 'c', 'a', 'web-search'], '按 tokensTotal 降序聚合（b=400, c=300, a=100, ws=50）')
     eq(models.find((m) => m.model === 'b').requests, 2, 'b 跨页合并为 2 次请求')
-    eq(models.find((m) => m.model === 'b').cost, 5, 'b 成本跨页累加')
+    eq(models.find((m) => m.model === 'b').tokensTotal, 400, 'b tokens 跨页累加')
+    eq(models.find((m) => m.model === 'b').requests, 2, 'b 请求跨页累加')
   }
 
   console.log('\n[3] fetchUsageRecords：页数上限 → truncated')
@@ -289,13 +286,13 @@ console.log('\n[1] parseUsageRecord：模型名与成本口径')
       data: { totalCount: 566, totalCost: 2.15, totalTokens: '55312251', successRate: 100, periodBasis: 'billing-period' }
     })
     eq(
-      [s1.totalCount, s1.totalCost, s1.totalTokens, s1.periodBasis],
-      [566, 2.15, 55312251, 'billing-period'],
-      '解析 totalCost / totalTokens(字符串) / periodBasis'
+      [s1.totalCount, s1.totalTokens, s1.periodBasis],
+      [566, 55312251, 'billing-period'],
+      '解析 totalCount / totalTokens(字符串) / periodBasis（totalCost 已不解析）'
     )
     eq(f.parseSummary({ totalCount: 1, totalCost: 0, periodBasis: 'last-30-days' }).periodBasis, 'last-30-days', 'last-30-days 口径')
     eq(f.parseSummary({ totalCount: 1, totalCost: 0 }).periodBasis, undefined, '缺 periodBasis → undefined（UI 回退"服务端口径"）')
-    ok(f.parseSummary({ message: 'nope' }) === undefined, '无 totalCount/totalCost → undefined')
+    ok(f.parseSummary({ message: 'nope' }) === undefined, '无 totalCount → undefined')
   }
 
   console.log('\n[10] parseUsageCharts / aggregateChartRows：本月按模型聚合（charts 端点）')
@@ -333,14 +330,14 @@ console.log('\n[1] parseUsageRecord：模型名与成本口径')
     ok(typeof p.window.fromTs === 'number' && typeof p.window.toTs === 'number', 'window.from/to 归一化为 epoch 秒')
 
     const rows = f.aggregateChartRows([
-      { model: 'a', requests: 2, cost: 1.5, tokensIn: 100, tokensOut: 200, tokensTotal: 300, cacheCost: 0, cacheSavings: 0.1 },
-      { model: 'b', requests: 1, cost: 0.5, tokensIn: 10, tokensOut: 20, tokensTotal: 30, cacheCost: 0, cacheSavings: 0 },
-      { model: 'a', requests: 3, cost: 2.5, tokensIn: 300, tokensOut: 600, tokensTotal: 900, cacheCost: 0.2, cacheSavings: 0.4 }
+      { model: 'a', requests: 2, tokensIn: 100, tokensOut: 200, tokensTotal: 300 },
+      { model: 'b', requests: 1, tokensIn: 10, tokensOut: 20, tokensTotal: 30 },
+      { model: 'a', requests: 3, tokensIn: 300, tokensOut: 600, tokensTotal: 900 }
     ])
-    eq(rows.map((r) => r.model), ['a', 'b'], '按成本降序')
+    eq(rows.map((r) => r.model), ['a', 'b'], '按 tokensTotal 降序')
     eq(
-      [rows[0].requests, rows[0].cost, rows[0].tokensTotal, Number(rows[0].cacheSavings.toFixed(2))],
-      [5, 4, 1200, 0.5],
+      [rows[0].requests, rows[0].tokensTotal],
+      [5, 1200],
       '同一模型跨时间桶相加'
     )
 
